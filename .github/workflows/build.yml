@@ -199,7 +199,6 @@ jobs:
           import android.view.accessibility.AccessibilityEvent
           import android.view.accessibility.AccessibilityNodeInfo
           import android.view.accessibility.AccessibilityWindowInfo
-          import kotlin.math.abs
 
           class AgentAccessibilityService : AccessibilityService() {
               companion object { var instance: AgentAccessibilityService? = null }
@@ -305,7 +304,7 @@ jobs:
                   val cx = dm.widthPixels / 2
                   val cy = dm.heightPixels / 2
                   return if (direction.contains("up", true) || direction.contains("вверх", true)) {
-                      swipe(cx, cy + 350, cx, cy - 350)
+                      swipe(cx, cy - 350, cx, cy + 350)
                   } else {
                       swipe(cx, cy + 350, cx, cy - 350)
                   }
@@ -499,9 +498,9 @@ jobs:
                           val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
                           val localFirst = prefs.getBoolean("local_first", true)
                           val useApi = prefs.getBoolean("use_api", false)
-                          val apiKey = prefs.getString("api_key", "").trim()
-                          val baseUrl = prefs.getString("api_url", "https://api.deepseek.com/chat/completions").trim()
-                          val model = prefs.getString("api_model", "deepseek-chat").trim()
+                          val apiKey = (prefs.getString("api_key", "") ?: "").trim()
+                          val baseUrl = (prefs.getString("api_url", "https://api.deepseek.com/chat/completions") ?: "https://api.deepseek.com/chat/completions").trim()
+                          val model = (prefs.getString("api_model", "deepseek-chat") ?: "deepseek-chat").trim()
 
                           val apiMode = useApi && apiKey.isNotEmpty()
                           if (useApi && apiKey.isEmpty()) {
