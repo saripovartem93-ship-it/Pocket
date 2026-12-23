@@ -66,8 +66,8 @@ jobs:
                   applicationId = "com.deepseek.pocketagent"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 8
-                  versionName = "8.0"
+                  versionCode = 9
+                  versionName = "9.0"
               }
               buildTypes {
                   release { isMinifyEnabled = false }
@@ -96,6 +96,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
               <queries>
                   <intent>
@@ -114,6 +115,9 @@ jobs:
                   <package android:name="com.deepseek" />
                   <package android:name="com.google.android.youtube" />
                   <package android:name="tv.twitch.android.app" />
+                  <package android:name="org.telegram.messenger" />
+                  <package android:name="com.vkontakte.android" />
+                  <package android:name="com.whatsapp" />
               </queries>
 
               <application
@@ -386,6 +390,7 @@ jobs:
           import android.content.Intent
           import android.net.Uri
           import org.json.JSONObject
+          import java.net.URLEncoder
 
           object AgentEngine {
               @Volatile private var running = false
@@ -398,6 +403,15 @@ jobs:
 
                   Thread {
                       try {
+                          val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
+                          val localFirst = prefs.getBoolean("local_first", true)
+
+                          if (localFirst) {
+                              val handled = tryLocal(context, task, log)
+                              if (handled) return@Thread
+                              log("Локально не распознано, пробую через DeepSeek...")
+                          }
+
                           val service = AgentAccessibilityService.instance
                           if (service == null) { log("Служба доступности не запущена"); return@Thread }
 
@@ -471,18 +485,14 @@ jobs:
                           log("Команда: $response")
                           when (obj.optString("action")) {
                               "open_app" -> {
-                                  val i = context.packageManager.getLaunchIntentForPackage(obj.getString("package"))
-                                  if (i != null) {
-                                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                      context.startActivity(i)
-                                  } else {
-                                      log("Приложение не найдено: ${obj.optString("package")}")
+                                  val target = obj.optString("package")
+                                  if (!openAppSmart(context, target, log)) {
+                                      log("Приложение не найдено: $target")
                                   }
                               }
                               "open_url" -> {
-                                  val i = Intent(Intent.ACTION_VIEW, Uri.parse(obj.getString("url")))
-                                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                  context.startActivity(i)
+                                  val url = obj.optString("url")
+                                  if (url.isNotBlank()) openUrl(context, url, null, log)
                               }
                               "click_text" -> log("Клик: " + service.clickByText(obj.getString("text")))
                               "read_screen" -> log(service.readScreenText().replace("\n", " | "))
@@ -496,6 +506,230 @@ jobs:
                           onFinished()
                       }
                   }.start()
+              }
+
+              private fun tryLocal(context: Context, task: String, log: (String) -> Unit): Boolean {
+                  val lower = normalize(task)
+                  if (lower.isBlank()) return false
+
+                  // 1. Прямой URL
+                  val urlRegex = Regex("(https?://\\S+|www\\.\\S+)", RegexOption.IGNORE_CASE)
+                  val urlMatch = urlRegex.find(task)
+                  if (urlMatch != null) {
+                      var url = urlMatch.value.trimEnd('.', ',', '!', '?', ')')
+                      if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+                      log("Локально: открываю URL $url")
+                      return openUrl(context, url, null, log)
+                  }
+
+                  // 2. YouTube
+                  val hasYt = listOf("ютуб", "youtube", "ютьюб").any { lower.contains(it) }
+                  if (hasYt) {
+                      val directOpen = Regex("^(открой|запусти|включи|открыть|запустить|включить)\\s+(ютуб|youtube|ютьюб)\\s*[.!?]*$").matches(lower) ||
+                          lower == "ютуб" || lower == "youtube" || lower == "ютьюб"
+                      if (directOpen) {
+                          log("Локально: открываю YouTube")
+                          return openAppOrUrl(context, "com.google.android.youtube", "https://m.youtube.com", log)
+                      }
+                      val wantsSearch = listOf("найди", "поищи", "поиск", "включи", "посмотри", "посмотреть", "смотреть", "видео", "песн", "музык", "клип", "трек").any { lower.contains(it) }
+                      if (wantsSearch) {
+                          val q = cleanQuery(task, listOf("открой", "открыть", "запусти", "запустить", "найди", "поищи", "поиск", "включи", "включить", "посмотри", "посмотреть", "смотреть", "на", "в", "ютубе", "youtube", "ютьюб", "пожалуйста"))
+                          if (q.isNotBlank()) {
+                              val url = "https://www.youtube.com/results?search_query=" + encode(q)
+                              log("Локально: поиск YouTube «$q»")
+                              return openUrl(context, url, "com.google.android.youtube", log)
+                          }
+                      }
+                      log("Локально: открываю YouTube")
+                      return openAppOrUrl(context, "com.google.android.youtube", "https://m.youtube.com", log)
+                  }
+
+                  // 3. Twitch
+                  val hasTwitch = listOf("твич", "твитч", "twitch").any { lower.contains(it) }
+                  if (hasTwitch) {
+                      val openOnly = Regex("^(открой|запусти|включи|открыть|запустить|включить)\\s+(твич|твитч|twitch)\\s*[.!?]*$").matches(lower) ||
+                          lower in listOf("твич", "твитч", "twitch")
+                      if (openOnly) {
+                          log("Локально: открываю Twitch")
+                          return openAppOrUrl(context, "tv.twitch.android.app", "https://www.twitch.tv", log)
+                      }
+                      val q = cleanQuery(task, listOf("открой", "открыть", "запусти", "запустить", "найди", "поищи", "поиск", "включи", "включить", "посмотри", "посмотреть", "смотреть", "на", "в", "твиче", "твич", "твитч", "twitch", "пожалуйста"))
+                      if (q.isNotBlank()) {
+                          val url = "https://www.twitch.tv/search?term=" + encode(q)
+                          log("Локально: поиск Twitch «$q»")
+                          return openUrl(context, url, "tv.twitch.android.app", log)
+                      }
+                      log("Локально: открываю Twitch")
+                      return openAppOrUrl(context, "tv.twitch.android.app", "https://www.twitch.tv", log)
+                  }
+
+                  // 4. Google
+                  if (lower.startsWith("загугли") || lower.contains("найди в гугле") || lower.contains("поиск в гугле")) {
+                      val q = cleanQuery(task, listOf("загугли", "найди", "поиск", "в", "гугле", "google", "пожалуйста"))
+                      if (q.isNotBlank()) {
+                          val url = "https://www.google.com/search?q=" + encode(q)
+                          log("Локально: поиск Google «$q»")
+                          return openUrl(context, url, null, log)
+                      }
+                  }
+
+                  // 5. Сайт по домену
+                  val siteRegex = Regex("^(?iu)(открой|зайди|перейди|открыть|зайти|перейти)\\s+(сайт\\s+)?([a-z0-9а-я.-]+\\.[a-zа-я]{2,}\\S*)\\s*$")
+                  val siteMatch = siteRegex.find(lower)
+                  if (siteMatch != null) {
+                      var domain = siteMatch.groupValues[3]
+                      if (!domain.startsWith("http")) domain = "https://$domain"
+                      log("Локально: открываю сайт $domain")
+                      return openUrl(context, domain, null, log)
+                  }
+
+                  // 6. Приложения
+                  val openMatch = Regex("(?iu)(открой|запусти|включи|открыть|запустить|включить)\\s+(.+)").find(task.trim())
+                  val rawTarget = if (openMatch != null) openMatch.groupValues[2].trim()
+                      else if (!task.contains(" ") && task.trim().length > 1) task.trim() else null
+
+                  if (rawTarget != null) {
+                      val targetNorm = normalize(rawTarget)
+                          .replace(Regex("(?iu)\\b(пожалуйста|приложение|прогу|апп|для меня)\\b"), "")
+                          .trim(' ', '.', '!', '?', ',', '«', '»')
+
+                      if (targetNorm.isNotBlank()) {
+                          val pkgMap = mapOf(
+                              "твич" to "tv.twitch.android.app", "твитч" to "tv.twitch.android.app", "twitch" to "tv.twitch.android.app",
+                              "ютуб" to "com.google.android.youtube", "youtube" to "com.google.android.youtube", "ютьюб" to "com.google.android.youtube",
+                              "телеграм" to "org.telegram.messenger", "telegram" to "org.telegram.messenger",
+                              "вк" to "com.vkontakte.android", "vk" to "com.vkontakte.android", "вконтакте" to "com.vkontakte.android",
+                              "ватсап" to "com.whatsapp", "whatsapp" to "com.whatsapp", "вотсап" to "com.whatsapp",
+                              "инстаграм" to "com.instagram.android", "instagram" to "com.instagram.android",
+                              "тикток" to "com.zhiliaoapp.musically", "tiktok" to "com.zhiliaoapp.musically",
+                              "настройки" to "com.android.settings", "settings" to "com.android.settings"
+                          )
+                          val mapped = pkgMap.entries.firstOrNull { targetNorm == it.key || targetNorm.contains(it.key) }?.value
+                          if (mapped != null) {
+                              log("Локально: открываю ${rawTarget.trim()}")
+                              val fallback = when (mapped) {
+                                  "tv.twitch.android.app" -> "https://www.twitch.tv"
+                                  "com.google.android.youtube" -> "https://m.youtube.com"
+                                  "org.telegram.messenger" -> "https://web.telegram.org"
+                                  "com.vkontakte.android" -> "https://m.vk.com"
+                                  else -> null
+                              }
+                              return openAppOrUrl(context, mapped, fallback, log)
+                          }
+
+                          val found = findAppByLabel(context, targetNorm)
+                          if (found != null) {
+                              log("Локально: открываю ${found.second}")
+                              return openAppOrUrl(context, found.first, null, log)
+                          }
+
+                          if (targetNorm.contains("браузер") || targetNorm.contains("browser")) {
+                              val browser = findAppByLabel(context, "браузер")
+                                  ?: findAppByLabel(context, "chrome")
+                                  ?: findAppByLabel(context, "yandex")
+                              if (browser != null) {
+                                  log("Локально: открываю ${browser.second}")
+                                  return openAppOrUrl(context, browser.first, "https://ya.ru", log)
+                              }
+                          }
+                      }
+                  }
+                  return false
+              }
+
+              private fun openAppSmart(context: Context, target: String, log: (String) -> Unit): Boolean {
+                  val pm = context.packageManager
+                  if (pm.getLaunchIntentForPackage(target) != null) {
+                      return openAppOrUrl(context, target, null, log)
+                  }
+                  val norm = normalize(target)
+                  val map = mapOf(
+                      "twitch" to "tv.twitch.android.app", "твич" to "tv.twitch.android.app", "твитч" to "tv.twitch.android.app",
+                      "youtube" to "com.google.android.youtube", "ютуб" to "com.google.android.youtube", "ютьюб" to "com.google.android.youtube",
+                      "telegram" to "org.telegram.messenger", "телеграм" to "org.telegram.messenger",
+                      "vk" to "com.vkontakte.android", "вк" to "com.vkontakte.android",
+                      "whatsapp" to "com.whatsapp", "ватсап" to "com.whatsapp"
+                  )
+                  val mapped = map.entries.firstOrNull { norm.contains(it.key) }?.value
+                  if (mapped != null) return openAppOrUrl(context, mapped, null, log)
+                  val found = findAppByLabel(context, norm)
+                  if (found != null) return openAppOrUrl(context, found.first, null, log)
+                  return false
+              }
+
+              private fun openAppOrUrl(context: Context, pkg: String, fallbackUrl: String?, log: (String) -> Unit): Boolean {
+                  val pm = context.packageManager
+                  val launch = pm.getLaunchIntentForPackage(pkg)
+                  if (launch != null) {
+                      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      context.startActivity(launch)
+                      return true
+                  }
+                  if (!fallbackUrl.isNullOrBlank()) {
+                      return openUrl(context, fallbackUrl, null, log)
+                  }
+                  log("Приложение не установлено: $pkg")
+                  return false
+              }
+
+              private fun openUrl(context: Context, url: String, preferredPkg: String?, log: (String) -> Unit): Boolean {
+                  val uri = Uri.parse(url)
+                  if (!preferredPkg.isNullOrBlank()) {
+                      val i = Intent(Intent.ACTION_VIEW, uri).apply {
+                          setPackage(preferredPkg)
+                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      }
+                      if (i.resolveActivity(context.packageManager) != null) {
+                          try {
+                              context.startActivity(i)
+                              return true
+                          } catch (_: Exception) {}
+                      }
+                  }
+                  val i = Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                  return try {
+                      context.startActivity(i)
+                      true
+                  } catch (e: Exception) {
+                      log("Не удалось открыть URL: ${e.message}")
+                      false
+                  }
+              }
+
+              private fun findAppByLabel(context: Context, queryNorm: String): Pair<String, String>? {
+                  if (queryNorm.length < 2) return null
+                  val pm = context.packageManager
+                  val intent = Intent(Intent.ACTION_MAIN, null).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+                  val apps = pm.queryIntentActivities(intent, 0)
+                  for (ri in apps) {
+                      val pkg = ri.activityInfo.packageName
+                      if (pkg == context.packageName) continue
+                      val label = try { ri.loadLabel(pm).toString() } catch (_: Exception) { "" }
+                      val nLabel = normalize(label)
+                      if (nLabel.isBlank()) continue
+                      if (nLabel == queryNorm || nLabel.contains(queryNorm) || queryNorm.contains(nLabel)) {
+                          return pkg to label
+                      }
+                  }
+                  return null
+              }
+
+              private fun cleanQuery(raw: String, stopWords: List<String>): String {
+                  var s = raw.trim()
+                  for (w in stopWords.sortedByDescending { it.length }) {
+                      s = s.replace(Regex("(?iu)\\b${Regex.escape(w)}\\b"), " ")
+                  }
+                  return s.replace(Regex("\\s+"), " ").trim(' ', ',', '.', '!', '?', '-', '«', '»', '"')
+              }
+
+              private fun normalize(s: String): String = s.lowercase().replace("ё", "е").trim()
+
+              private fun encode(s: String): String {
+                  return try {
+                      URLEncoder.encode(s, "UTF-8")
+                  } catch (_: Exception) {
+                      s
+                  }
               }
 
               private fun findDeepSeekPackage(context: Context): String? {
@@ -680,10 +914,6 @@ jobs:
                   return START_STICKY
               }
 
-              private fun startForegroundIdle(text: String) {
-                  updateForegroundIdle(text)
-              }
-
               private fun updateForegroundIdle(text: String) {
                   val notif = buildNotification(text)
                   if (Build.VERSION.SDK_INT >= 34) {
@@ -837,6 +1067,8 @@ jobs:
                   if (listening) return
                   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                       AgentLog.log("Распознавание речи недоступно")
+                      oneShot = false
+                      updateForegroundIdle("Распознавание речи недоступно")
                       return
                   }
                   if (!::recognizer.isInitialized) initRecognizer()
@@ -997,6 +1229,7 @@ jobs:
           class MainActivity : AppCompatActivity() {
               private lateinit var taskInput: EditText
               private lateinit var logView: TextView
+              private var pendingStart = false
               private var pendingAction: String = VoiceCommandService.ACTION_START
 
               override fun onCreate(savedInstanceState: Bundle?) {
@@ -1043,6 +1276,15 @@ jobs:
                       }
                   }
 
+                  val chkLocal = CheckBox(this).apply {
+                      text = "Сначала выполнять локально (не открывать DeepSeek)"
+                      isChecked = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("local_first", true)
+                      setOnCheckedChangeListener { _, checked ->
+                          getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("local_first", checked).apply()
+                          AgentLog.log(if (checked) "Локальный быстрый запуск включён" else "Все задачи будут идти через DeepSeek")
+                      }
+                  }
+
                   val chkWake = CheckBox(this).apply {
                       text = "Требовать слово «Джарвис»"
                       isChecked = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("wake_required", true)
@@ -1072,6 +1314,7 @@ jobs:
                   layout.addView(btnBg)
                   layout.addView(btnListen)
                   layout.addView(btnStop)
+                  layout.addView(chkLocal)
                   layout.addView(chkWake)
                   layout.addView(chkLoop)
                   layout.addView(scroll, LinearLayout.LayoutParams(
@@ -1081,8 +1324,18 @@ jobs:
                   setContentView(layout)
               }
 
+              override fun onResume() {
+                  super.onResume()
+                  if (pendingStart && Settings.canDrawOverlays(this)) {
+                      pendingStart = false
+                      ensurePermissionsAndStart(pendingAction)
+                  }
+              }
+
               private fun checkOverlayAndStart() {
                   if (!Settings.canDrawOverlays(this)) {
+                      pendingStart = true
+                      pendingAction = VoiceCommandService.ACTION_START
                       AgentLog.log("Разреши «Поверх других приложений» для PocketAgent")
                       val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                           Uri.parse("package:$packageName"))
