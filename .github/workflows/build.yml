@@ -24,339 +24,216 @@ jobs:
           mkdir -p app/src/main/java/com/deepseek/pocketagent
           mkdir -p app/src/main/res/xml
 
-          cat << 'EOF' > settings.gradle.kts
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "PocketAgent"
-          include(":app")
-          EOF
+          echo 'pluginManagement {' > settings.gradle.kts
+          echo '    repositories {' >> settings.gradle.kts
+          echo '        google()' >> settings.gradle.kts
+          echo '        mavenCentral()' >> settings.gradle.kts
+          echo '        gradlePluginPortal()' >> settings.gradle.kts
+          echo '    }' >> settings.gradle.kts
+          echo '}' >> settings.gradle.kts
+          echo 'dependencyResolutionManagement {' >> settings.gradle.kts
+          echo '    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)' >> settings.gradle.kts
+          echo '    repositories {' >> settings.gradle.kts
+          echo '        google()' >> settings.gradle.kts
+          echo '        mavenCentral()' >> settings.gradle.kts
+          echo '    }' >> settings.gradle.kts
+          echo '}' >> settings.gradle.kts
+          echo 'rootProject.name = "PocketAgent"' >> settings.gradle.kts
+          echo 'include(":app")' >> settings.gradle.kts
 
-          cat << 'EOF' > build.gradle.kts
-          plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-          }
-          EOF
+          echo 'plugins {' > build.gradle.kts
+          echo '    id("com.android.application") version "8.5.2" apply false' >> build.gradle.kts
+          echo '    id("org.jetbrains.kotlin.android") version "1.9.24" apply false' >> build.gradle.kts
+          echo '}' >> build.gradle.kts
 
-          cat << 'EOF' > app/build.gradle.kts
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-          }
+          echo 'plugins {' > app/build.gradle.kts
+          echo '    id("com.android.application")' >> app/build.gradle.kts
+          echo '    id("org.jetbrains.kotlin.android")' >> app/build.gradle.kts
+          echo '}' >> app/build.gradle.kts
+          echo '' >> app/build.gradle.kts
+          echo 'android {' >> app/build.gradle.kts
+          echo '    namespace = "com.deepseek.pocketagent"' >> app/build.gradle.kts
+          echo '    compileSdk = 34' >> app/build.gradle.kts
+          echo '    defaultConfig {' >> app/build.gradle.kts
+          echo '        applicationId = "com.deepseek.pocketagent"' >> app/build.gradle.kts
+          echo '        minSdk = 26' >> app/build.gradle.kts
+          echo '        targetSdk = 34' >> app/build.gradle.kts
+          echo '        versionCode = 1' >> app/build.gradle.kts
+          echo '        versionName = "1.0"' >> app/build.gradle.kts
+          echo '    }' >> app/build.gradle.kts
+          echo '    buildTypes {' >> app/build.gradle.kts
+          echo '        release { isMinifyEnabled = false }' >> app/build.gradle.kts
+          echo '    }' >> app/build.gradle.kts
+          echo '    compileOptions {' >> app/build.gradle.kts
+          echo '        sourceCompatibility = JavaVersion.VERSION_17' >> app/build.gradle.kts
+          echo '        targetCompatibility = JavaVersion.VERSION_17' >> app/build.gradle.kts
+          echo '    }' >> app/build.gradle.kts
+          echo '    kotlinOptions { jvmTarget = "17" }' >> app/build.gradle.kts
+          echo '}' >> app/build.gradle.kts
+          echo '' >> app/build.gradle.kts
+          echo 'dependencies {' >> app/build.gradle.kts
+          echo '    implementation("androidx.core:core-ktx:1.13.1")' >> app/build.gradle.kts
+          echo '    implementation("androidx.appcompat:appcompat:1.7.0")' >> app/build.gradle.kts
+          echo '}' >> app/build.gradle.kts
 
-          android {
-              namespace = "com.deepseek.pocketagent"
-              compileSdk = 34
+          echo '<?xml version="1.0" encoding="utf-8"?>' > app/src/main/AndroidManifest.xml
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' >> app/src/main/AndroidManifest.xml
+          echo '    <uses-permission android:name="android.permission.INTERNET" />' >> app/src/main/AndroidManifest.xml
+          echo '    <application android:allowBackup="true" android:label="PocketAgent" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">' >> app/src/main/AndroidManifest.xml
+          echo '        <activity android:name=".MainActivity" android:exported="true">' >> app/src/main/AndroidManifest.xml
+          echo '            <intent-filter>' >> app/src/main/AndroidManifest.xml
+          echo '                <action android:name="android.intent.action.MAIN" />' >> app/src/main/AndroidManifest.xml
+          echo '                <category android:name="android.intent.category.LAUNCHER" />' >> app/src/main/AndroidManifest.xml
+          echo '            </intent-filter>' >> app/src/main/AndroidManifest.xml
+          echo '        </activity>' >> app/src/main/AndroidManifest.xml
+          echo '        <service android:name=".AgentAccessibilityService" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">' >> app/src/main/AndroidManifest.xml
+          echo '            <intent-filter>' >> app/src/main/AndroidManifest.xml
+          echo '                <action android:name="android.accessibilityservice.AccessibilityService" />' >> app/src/main/AndroidManifest.xml
+          echo '            </intent-filter>' >> app/src/main/AndroidManifest.xml
+          echo '            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service" />' >> app/src/main/AndroidManifest.xml
+          echo '        </service>' >> app/src/main/AndroidManifest.xml
+          echo '    </application>' >> app/src/main/AndroidManifest.xml
+          echo '</manifest>' >> app/src/main/AndroidManifest.xml
 
-              defaultConfig {
-                  applicationId = "com.deepseek.pocketagent"
-                  minSdk = 26
-                  targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
-              }
+          echo '<?xml version="1.0" encoding="utf-8"?>' > app/src/main/res/xml/accessibility_service.xml
+          echo '<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:accessibilityEventTypes="typeAllMask"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:accessibilityFeedbackType="feedbackGeneric"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:canPerformGestures="true"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:canRetrieveWindowContent="true"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:description="PocketAgent accessibility"' >> app/src/main/res/xml/accessibility_service.xml
+          echo '    android:notificationTimeout="100" />' >> app/src/main/res/xml/accessibility_service.xml
 
-              buildTypes {
-                  release {
-                      isMinifyEnabled = false
-                  }
-              }
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
+          echo 'package com.deepseek.pocketagent' > app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'import android.accessibilityservice.AccessibilityService' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'import android.accessibilityservice.GestureDescription' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'import android.graphics.Path' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'import android.graphics.Rect' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'import android.view.accessibility.AccessibilityEvent' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'import android.view.accessibility.AccessibilityNodeInfo' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo 'class AgentAccessibilityService : AccessibilityService() {' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    companion object { var instance: AgentAccessibilityService? = null }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    override fun onServiceConnected() { instance = this }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    override fun onInterrupt() {}' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    fun readScreenText(): String {' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val root = rootInActiveWindow ?: return ""' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val sb = StringBuilder()' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        collectText(root, sb)' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        return sb.toString().take(4000)' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    private fun collectText(node: AccessibilityNodeInfo?, sb: StringBuilder) {' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        if (node == null) return' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val t = node.text?.toString()?.trim()' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val d = node.contentDescription?.toString()?.trim()' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        if (!t.isNullOrEmpty()) sb.append(t).append(" | ")' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        if (!d.isNullOrEmpty() && d != t) sb.append("[").append(d).append("] ")' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        for (i in 0 until node.childCount) collectText(node.getChild(i), sb)' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    fun clickByText(target: String): Boolean {' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val root = rootInActiveWindow ?: return false' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val node = findNodeByText(root, target) ?: return false' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val rect = Rect()' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        node.getBoundsInScreen(rect)' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val path = Path()' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        path.moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 120)).build()' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        return dispatchGesture(gesture, null, null)' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    private fun findNodeByText(node: AccessibilityNodeInfo?, target: String): AccessibilityNodeInfo? {' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        if (node == null) return null' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val t = node.text?.toString() ?: ""' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        val d = node.contentDescription?.toString() ?: ""' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        if (t.contains(target, ignoreCase = true) || d.contains(target, ignoreCase = true)) return node' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        for (i in 0 until node.childCount) {' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '            val res = findNodeByText(node.getChild(i), target)' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '            if (res != null) return res' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '        return null' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
+          echo '}' >> app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
 
-          dependencies {
-              implementation("androidx.core:core-ktx:1.13.1")
-              implementation("androidx.appcompat:appcompat:1.7.0")
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-              <uses-permission android:name="android.permission.INTERNET" />
-
-              <application
-                  android:allowBackup="true"
-                  android:label="PocketAgent"
-                  android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-
-                  <service
-                      android:name=".AgentAccessibilityService"
-                      android:exported="true"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.accessibilityservice"
-                          android:resource="@xml/accessibility_service" />
-                  </service>
-
-              </application>
-          </manifest>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/xml/accessibility_service.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeAllMask"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
-              android:canPerformGestures="true"
-              android:canRetrieveWindowContent="true"
-              android:description="PocketAgent accessibility"
-              android:notificationTimeout="100" />
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/deepseek/pocketagent/AgentAccessibilityService.kt
-          package com.deepseek.pocketagent
-
-          import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.GestureDescription
-          import android.graphics.Path
-          import android.graphics.Rect
-          import android.view.accessibility.AccessibilityEvent
-          import android.view.accessibility.AccessibilityNodeInfo
-
-          class AgentAccessibilityService : AccessibilityService() {
-
-              companion object {
-                  var instance: AgentAccessibilityService? = null
-              }
-
-              override fun onServiceConnected() {
-                  instance = this
-              }
-
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-
-              override fun onInterrupt() {}
-
-              fun readScreenText(): String {
-                  val root = rootInActiveWindow ?: return ""
-                  val sb = StringBuilder()
-                  collectText(root, sb)
-                  return sb.toString().take(4000)
-              }
-
-              private fun collectText(node: AccessibilityNodeInfo?, sb: StringBuilder) {
-                  if (node == null) return
-                  val t = node.text?.toString()?.trim()
-                  val d = node.contentDescription?.toString()?.trim()
-                  if (!t.isNullOrEmpty()) sb.append(t).append(" | ")
-                  if (!d.isNullOrEmpty() && d != t) sb.append("[").append(d).append("] ")
-                  for (i in 0 until node.childCount) {
-                      collectText(node.getChild(i), sb)
-                  }
-              }
-
-              fun clickByText(target: String): Boolean {
-                  val root = rootInActiveWindow ?: return false
-                  val node = findNodeByText(root, target) ?: return false
-                  val rect = Rect()
-                  node.getBoundsInScreen(rect)
-                  val cx = rect.centerX().toFloat()
-                  val cy = rect.centerY().toFloat()
-                  val path = Path()
-                  path.moveTo(cx, cy)
-                  val gesture = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(path, 0, 120))
-                      .build()
-                  return dispatchGesture(gesture, null, null)
-              }
-
-              private fun findNodeByText(node: AccessibilityNodeInfo?, target: String): AccessibilityNodeInfo? {
-                  if (node == null) return null
-                  val t = node.text?.toString() ?: ""
-                  val d = node.contentDescription?.toString() ?: ""
-                  if (t.contains(target, ignoreCase = true) || d.contains(target, ignoreCase = true)) {
-                      return node
-                  }
-                  for (i in 0 until node.childCount) {
-                      val res = findNodeByText(node.getChild(i), target)
-                      if (res != null) return res
-                  }
-                  return null
-              }
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
-          package com.deepseek.pocketagent
-
-          import android.content.Intent
-          import android.net.Uri
-          import android.os.Bundle
-          import android.os.Handler
-          import android.os.Looper
-          import android.widget.Button
-          import android.widget.EditText
-          import android.widget.LinearLayout
-          import android.widget.ScrollView
-          import android.widget.TextView
-          import androidx.appcompat.app.AppCompatActivity
-          import org.json.JSONArray
-          import org.json.JSONObject
-          import java.net.HttpURLConnection
-          import java.net.URL
-
-          class MainActivity : AppCompatActivity() {
-
-              private lateinit var keyInput: EditText
-              private lateinit var taskInput: EditText
-              private lateinit var logView: TextView
-              private val ui = Handler(Looper.getMainLooper())
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  val prefs = getSharedPreferences("agent", MODE_PRIVATE)
-
-                  val layout = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(32, 32, 32, 32)
-                  }
-
-                  keyInput = EditText(this).apply {
-                      hint = "DeepSeek API Key (sk-...)"
-                      setText(prefs.getString("key", ""))
-                  }
-
-                  taskInput = EditText(this).apply {
-                      hint = "Задача: открой YouTube и найди Minecraft"
-                  }
-
-                  val btn = Button(this).apply {
-                      text = "Выполнить"
-                      setOnClickListener {
-                          prefs.edit().putString("key", keyInput.text.toString()).apply()
-                          runTask(taskInput.text.toString(), keyInput.text.toString())
-                      }
-                  }
-
-                  logView = TextView(this).apply {
-                      text = "Лог:\n"
-                  }
-
-                  val scroll = ScrollView(this).apply {
-                      addView(logView)
-                  }
-
-                  layout.addView(keyInput)
-                  layout.addView(taskInput)
-                  layout.addView(btn)
-                  layout.addView(scroll, LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      LinearLayout.LayoutParams.MATCH_PARENT
-                  ))
-                  setContentView(layout)
-              }
-
-              private fun log(msg: String) {
-                  ui.post { logView.append(msg + "\n") }
-              }
-
-              private fun runTask(task: String, apiKey: String) {
-                  Thread {
-                      try {
-                          val screen = AgentAccessibilityService.instance?.readScreenText() ?: ""
-                          log("Экран: ${screen.take(200)}...")
-
-                          val prompt = "Ты — агент управления Android. Верни СТРОГО один JSON без текста вокруг.\n" +
-                              "Действия:\n" +
-                              "{\"action\":\"open_app\",\"package\":\"com.google.android.youtube\"}\n" +
-                              "{\"action\":\"open_url\",\"url\":\"https://youtube.com/results?search_query=...\"}\n" +
-                              "{\"action\":\"click_text\",\"text\":\"...\"}\n" +
-                              "{\"action\":\"read_screen\"}\n" +
-                              "{\"action\":\"done\",\"message\":\"...\"}\n" +
-                              "Текущий экран: " + screen + "\n" +
-                              "Задача пользователя: " + task
-
-                          val reply = callDeepSeek(apiKey, prompt)
-                          log("DeepSeek: $reply")
-
-                          val obj = JSONObject(reply.substring(reply.indexOf("{"), reply.lastIndexOf("}") + 1))
-                          when (obj.optString("action")) {
-                              "open_app" -> {
-                                  val pkg = obj.getString("package")
-                                  val i = packageManager.getLaunchIntentForPackage(pkg)
-                                  if (i != null) {
-                                      ui.post { startActivity(i) }
-                                  } else {
-                                      log("Приложение не найдено: $pkg")
-                                  }
-                              }
-                              "open_url" -> {
-                                  val url = obj.getString("url")
-                                  ui.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                              }
-                              "click_text" -> {
-                                  val ok = AgentAccessibilityService.instance?.clickByText(obj.getString("text"))
-                                  log("Клик по тексту: $ok")
-                              }
-                              "read_screen" -> log(AgentAccessibilityService.instance?.readScreenText() ?: "")
-                              "done" -> log("Готово: ${obj.optString("message")}")
-                          }
-                      } catch (e: Exception) {
-                          log("Ошибка: ${e.message}")
-                      }
-                  }.start()
-              }
-
-              private fun callDeepSeek(apiKey: String, prompt: String): String {
-                  val url = URL("https://api.deepseek.com/chat/completions")
-                  val conn = url.openConnection() as HttpURLConnection
-                  conn.requestMethod = "POST"
-                  conn.setRequestProperty("Content-Type", "application/json")
-                  conn.setRequestProperty("Authorization", "Bearer $apiKey")
-                  conn.doOutput = true
-
-                  val body = JSONObject().apply {
-                      put("model", "deepseek-chat")
-                      put("messages", JSONArray().put(JSONObject().apply {
-                          put("role", "user")
-                          put("content", prompt)
-                      }))
-                      put("temperature", 0.2)
-                  }.toString()
-
-                  conn.outputStream.use { it.write(body.toByteArray()) }
-                  val resp = conn.inputStream.bufferedReader().readText()
-                  val json = JSONObject(resp)
-                  return json.getJSONArray("choices")
-                      .getJSONObject(0)
-                      .getJSONObject("message")
-                      .getString("content")
-              }
-          }
-          EOF
+          echo 'package com.deepseek.pocketagent' > app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.content.Intent' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.net.Uri' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.os.Bundle' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.os.Handler' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.os.Looper' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.widget.Button' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.widget.EditText' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.widget.LinearLayout' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.widget.ScrollView' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import android.widget.TextView' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import androidx.appcompat.app.AppCompatActivity' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import org.json.JSONArray' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import org.json.JSONObject' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import java.net.HttpURLConnection' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'import java.net.URL' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo 'class MainActivity : AppCompatActivity() {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private lateinit var keyInput: EditText' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private lateinit var taskInput: EditText' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private lateinit var logView: TextView' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private val ui = Handler(Looper.getMainLooper())' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    override fun onCreate(savedInstanceState: Bundle?) {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        super.onCreate(savedInstanceState)' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val prefs = getSharedPreferences("agent", MODE_PRIVATE)' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        keyInput = EditText(this).apply { hint = "DeepSeek API Key"; setText(prefs.getString("key", "")) }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        taskInput = EditText(this).apply { hint = "Задача" }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val btn = Button(this).apply {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '            text = "Выполнить"' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '            setOnClickListener {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                prefs.edit().putString("key", keyInput.text.toString()).apply()' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                runTask(taskInput.text.toString(), keyInput.text.toString())' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '            }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        logView = TextView(this).apply { text = "Лог:\n" }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val scroll = ScrollView(this).apply { addView(logView) }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        layout.addView(keyInput); layout.addView(taskInput); layout.addView(btn)' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        layout.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        setContentView(layout)' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private fun log(msg: String) { ui.post { logView.append(msg + "\n") } }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private fun runTask(task: String, apiKey: String) {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        Thread {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '            try {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                val screen = AgentAccessibilityService.instance?.readScreenText() ?: ""' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                log("Экран: ${screen.take(200)}...")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                val prompt = "Ты — агент. Верни JSON. Действия: open_app, open_url, click_text, read_screen, done. Экран: $screen. Задача: $task"' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                val reply = callDeepSeek(apiKey, prompt)' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                log("DeepSeek: $reply")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                val obj = JSONObject(reply.substring(reply.indexOf("{"), reply.lastIndexOf("}") + 1))' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                when (obj.optString("action")) {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                    "open_app" -> {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                        val i = packageManager.getLaunchIntentForPackage(obj.getString("package"))' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                        if (i != null) ui.post { startActivity(i) } else log("Not found")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                    }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                    "open_url" -> ui.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(obj.getString("url")))) }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                    "click_text" -> log("Click: " + AgentAccessibilityService.instance?.clickByText(obj.getString("text")))' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                    "read_screen" -> log(AgentAccessibilityService.instance?.readScreenText() ?: "")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                    "done" -> log("Готово: ${obj.optString("message")}")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '                }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '            } catch (e: Exception) { log("Ошибка: ${e.message}") }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        }.start()' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    private fun callDeepSeek(apiKey: String, prompt: String): String {' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val conn = URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        conn.requestMethod = "POST"' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        conn.setRequestProperty("Content-Type", "application/json")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        conn.setRequestProperty("Authorization", "Bearer $apiKey")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        conn.doOutput = true' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val body = JSONObject().apply { put("model", "deepseek-chat"); put("messages", JSONArray().put(JSONObject().apply { put("role", "user"); put("content", prompt) })); put("temperature", 0.2) }.toString()' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        conn.outputStream.use { it.write(body.toByteArray()) }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        val resp = conn.inputStream.bufferedReader().readText()' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '        return JSONObject(resp).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '    }' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
+          echo '}' >> app/src/main/java/com/deepseek/pocketagent/MainActivity.kt
 
       - name: Build APK
         run: |
