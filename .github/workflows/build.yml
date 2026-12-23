@@ -66,8 +66,8 @@ jobs:
                   applicationId = "com.deepseek.pocketagent"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 7
-                  versionName = "7.0"
+                  versionCode = 8
+                  versionName = "8.0"
               }
               buildTypes {
                   release { isMinifyEnabled = false }
@@ -96,6 +96,25 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="https" />
+                  </intent>
+                  <package android:name="com.deepseek.chat" />
+                  <package android:name="com.deepseek.app" />
+                  <package android:name="com.deepseek.android" />
+                  <package android:name="ai.deepseek.chat" />
+                  <package android:name="com.deepseek.mobile" />
+                  <package android:name="com.deepseek" />
+                  <package android:name="com.google.android.youtube" />
+                  <package android:name="tv.twitch.android.app" />
+              </queries>
 
               <application
                   android:allowBackup="true"
@@ -316,11 +335,10 @@ jobs:
                   collectClickables(root, list)
                   if (list.isEmpty()) return null
                   val dm = resources.displayMetrics
-                  val excludePkg = "inputmethod"
                   val bottomList = list.filter {
                       if (it == exclude || it.isEditable) return@filter false
                       val pkg = it.packageName?.toString()?.lowercase() ?: ""
-                      if (pkg.contains(excludePkg)) return@filter false
+                      if (pkg.contains("inputmethod")) return@filter false
                       val r = Rect(); it.getBoundsInScreen(r)
                       r.width() > 0 && r.height() > 0 &&
                           r.bottom > dm.heightPixels * 0.58 &&
@@ -392,7 +410,8 @@ jobs:
                               .replace("\n", " ")
                           log("Экран: ${screenShort.take(120)}...")
 
-                          val prompt = "Задача: $task\n" +
+                          val prompt = "Новая задача, игнорируй предыдущий контекст.\n" +
+                              "Задача: $task\n" +
                               "Ты — агент управления Android. Ответь СТРОГО одним JSON без markdown. " +
                               "В JSON должно быть поле action и нужное поле. Допустимые значения: open_app (package), open_url (url), click_text (text), read_screen, done (message). " +
                               "Экран до открытия: $screenShort"
@@ -514,12 +533,23 @@ jobs:
 
               private fun extractJson(raw: String): String? {
                   val text = raw.replace(" | ", "\n")
-                  var searchFrom = 0
+                  val promptIdx = text.lastIndexOf("Задача:")
+                  val source = if (promptIdx >= 0) text.substring(promptIdx) else text
+                  return findLastValidJson(source)
+              }
+
+              private fun findLastValidJson(text: String): String? {
+                  val indices = ArrayList<Int>()
+                  var pos = 0
                   while (true) {
-                      val idx = text.indexOf("\"action\"", searchFrom)
-                      if (idx < 0) return null
+                      val i = text.indexOf("\"action\"", pos)
+                      if (i < 0) break
+                      indices.add(i)
+                      pos = i + 8
+                  }
+                  for (idx in indices.asReversed()) {
                       val start = text.lastIndexOf('{', idx)
-                      if (start < 0) { searchFrom = idx + 8; continue }
+                      if (start < 0) continue
                       var depth = 0
                       var end = -1
                       for (i in start until text.length) {
@@ -534,12 +564,11 @@ jobs:
                           val candidate = text.substring(start, end + 1)
                           try {
                               val obj = JSONObject(candidate)
-                              val act = obj.optString("action")
-                              if (act in allowedActions) return candidate
+                              if (obj.optString("action") in allowedActions) return candidate
                           } catch (_: Exception) {}
                       }
-                      searchFrom = idx + 8
                   }
+                  return null
               }
           }
           EOF
@@ -612,6 +641,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val action = intent?.action ?: ACTION_START
                   if (action == ACTION_STOP) {
+                      getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("bg", false).apply()
                       stopListening()
                       removeOverlay()
                       stopForeground(true)
@@ -643,7 +673,7 @@ jobs:
                               startListening()
                           } else {
                               stopListening()
-                              startForegroundIdle("Кнопка 🎙: нажми для голосовой команды")
+                              updateForegroundIdle("Кнопка 🎙: нажми для голосовой команды")
                           }
                       }
                   }
@@ -651,6 +681,10 @@ jobs:
               }
 
               private fun startForegroundIdle(text: String) {
+                  updateForegroundIdle(text)
+              }
+
+              private fun updateForegroundIdle(text: String) {
                   val notif = buildNotification(text)
                   if (Build.VERSION.SDK_INT >= 34) {
                       startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -770,7 +804,11 @@ jobs:
                   val openPi = PendingIntent.getActivity(this, 0, openIntent, flags)
 
                   val listenIntent = Intent(this, VoiceCommandService::class.java).setAction(ACTION_LISTEN)
-                  val listenPi = PendingIntent.getService(this, 1, listenIntent, flags)
+                  val listenPi = if (Build.VERSION.SDK_INT >= 26) {
+                      PendingIntent.getForegroundService(this, 1, listenIntent, flags)
+                  } else {
+                      PendingIntent.getService(this, 1, listenIntent, flags)
+                  }
 
                   val stopIntent = Intent(this, VoiceCommandService::class.java).setAction(ACTION_STOP)
                   val stopPi = PendingIntent.getService(this, 2, stopIntent, flags)
@@ -782,8 +820,8 @@ jobs:
                       .setContentIntent(openPi)
                       .setOngoing(true)
                       .setOnlyAlertOnce(true)
-                      .addAction(0, "Слушать", listenPi)
-                      .addAction(0, "Стоп", stopPi)
+                      .addAction(android.R.drawable.ic_btn_speak_now, "Слушать", listenPi)
+                      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", stopPi)
                       .build()
               }
 
@@ -827,9 +865,10 @@ jobs:
                   val loopEnabled = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("wake_loop", false)
                   if (!loopEnabled || oneShot) {
                       stopListening()
-                      startForegroundIdle("Кнопка 🎙: нажми для голосовой команды")
+                      updateForegroundIdle("Кнопка 🎙: нажми для голосовой команды")
                       return
                   }
+                  updateForegroundMic("Фоновый режим: скажи «Джарвис, ...»")
                   restartRunnable?.let { handler.removeCallbacks(it) }
                   restartRunnable = Runnable { startListening() }
                   handler.postDelayed(restartRunnable!!, 1500)
@@ -866,8 +905,10 @@ jobs:
                       cmd,
                       { msg -> AgentLog.log(msg) },
                       {
-                          oneShot = false
-                          scheduleRestartIfNeeded()
+                          handler.post {
+                              oneShot = false
+                              scheduleRestartIfNeeded()
+                          }
                       }
                   )
               }
@@ -884,8 +925,10 @@ jobs:
                       try { recognizer.cancel() } catch (_: Exception) {}
                       try { recognizer.destroy() } catch (_: Exception) {}
                       initRecognizer()
+                      handler.postDelayed({ scheduleRestartIfNeeded() }, 1200)
+                  } else {
+                      scheduleRestartIfNeeded()
                   }
-                  scheduleRestartIfNeeded()
               }
 
               override fun onEndOfSpeech() { listening = false }
@@ -924,8 +967,10 @@ jobs:
                   if (!prefs.getBoolean("bg", false)) return
                   if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
 
-                  val i = Intent(context, VoiceCommandService::class.java).setAction(VoiceCommandService.ACTION_START)
-                  if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+                  try {
+                      val i = Intent(context, VoiceCommandService::class.java).setAction(VoiceCommandService.ACTION_START)
+                      if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+                  } catch (_: Exception) {}
               }
           }
           EOF
@@ -952,6 +997,7 @@ jobs:
           class MainActivity : AppCompatActivity() {
               private lateinit var taskInput: EditText
               private lateinit var logView: TextView
+              private var pendingAction: String = VoiceCommandService.ACTION_START
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -969,9 +1015,7 @@ jobs:
                   val scroll = ScrollView(this).apply { addView(logView) }
 
                   AgentLog.listener = { msg ->
-                      runOnUiThread {
-                          if (::logView.isInitialized) logView.append(msg + "\n")
-                      }
+                      runOnUiThread { logView.append(msg + "\n") }
                   }
 
                   val btnRun = Button(this).apply {
@@ -988,7 +1032,7 @@ jobs:
 
                   val btnListen = Button(this).apply {
                       text = "Слушать сейчас (1 раз)"
-                      setOnClickListener { startVoiceService(VoiceCommandService.ACTION_LISTEN) }
+                      setOnClickListener { ensurePermissionsAndStart(VoiceCommandService.ACTION_LISTEN) }
                   }
 
                   val btnStop = Button(this).apply {
@@ -1049,6 +1093,7 @@ jobs:
               }
 
               private fun ensurePermissionsAndStart(action: String) {
+                  pendingAction = action
                   val need = mutableListOf<String>()
                   if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                       need.add(Manifest.permission.RECORD_AUDIO)
@@ -1070,7 +1115,7 @@ jobs:
                       val idx = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
                       val audioGranted = idx >= 0 && grantResults.getOrNull(idx) == PackageManager.PERMISSION_GRANTED
                       if (audioGranted) {
-                          startVoiceService(VoiceCommandService.ACTION_START)
+                          startVoiceService(pendingAction)
                       } else {
                           AgentLog.log("Нужно разрешение на микрофон")
                       }
