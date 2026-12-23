@@ -66,8 +66,8 @@ jobs:
                   applicationId = "com.deepseek.pocketagent"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 9
-                  versionName = "9.0"
+                  versionCode = 10
+                  versionName = "10.0-buddy"
               }
               buildTypes {
                   release { isMinifyEnabled = false }
@@ -97,6 +97,7 @@ jobs:
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
               <queries>
                   <intent>
@@ -118,6 +119,8 @@ jobs:
                   <package android:name="org.telegram.messenger" />
                   <package android:name="com.vkontakte.android" />
                   <package android:name="com.whatsapp" />
+                  <package android:name="com.instagram.android" />
+                  <package android:name="com.zhiliaoapp.musically" />
               </queries>
 
               <application
@@ -150,7 +153,7 @@ jobs:
                       android:foregroundServiceType="microphone|specialUse">
                       <property
                           android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                          android:value="floating voice assistant button" />
+                          android:value="floating voice assistant and agent control" />
                   </service>
 
                   <receiver android:name=".BootReceiver" android:exported="true">
@@ -196,6 +199,7 @@ jobs:
           import android.view.accessibility.AccessibilityEvent
           import android.view.accessibility.AccessibilityNodeInfo
           import android.view.accessibility.AccessibilityWindowInfo
+          import kotlin.math.abs
 
           class AgentAccessibilityService : AccessibilityService() {
               companion object { var instance: AgentAccessibilityService? = null }
@@ -209,31 +213,111 @@ jobs:
               fun readScreenText(): String {
                   val root = rootInActiveWindow ?: return ""
                   val sb = StringBuilder()
-                  collectText(root, sb)
-                  return sb.toString().take(7000)
+                  val counter = intArrayOf(0)
+                  collectText(root, sb, counter, 0)
+                  return sb.toString().take(5000)
               }
 
-              private fun collectText(node: AccessibilityNodeInfo?, sb: StringBuilder) {
-                  if (node == null) return
+              fun describeScreen(): String {
+                  val root = rootInActiveWindow ?: return "Экран недоступен"
+                  val pkg = root.packageName?.toString() ?: ""
+                  val sb = StringBuilder()
+                  sb.append("Пакет: ").append(pkg).append("\n")
+                  val counter = intArrayOf(0)
+                  val seen = HashSet<String>()
+                  collectStructured(root, sb, seen, counter, 0)
+                  return sb.toString().take(3500)
+              }
+
+              private fun collectText(node: AccessibilityNodeInfo?, sb: StringBuilder, counter: IntArray, depth: Int) {
+                  if (node == null || counter[0] > 220 || depth > 14) return
+                  counter[0]++
                   val t = node.text?.toString()?.trim()
                   val d = node.contentDescription?.toString()?.trim()
                   if (!t.isNullOrEmpty()) sb.append(t).append("\n")
                   if (!d.isNullOrEmpty() && d != t) sb.append("[").append(d).append("]\n")
-                  for (i in 0 until node.childCount) collectText(node.getChild(i), sb)
+                  for (i in 0 until node.childCount) collectText(node.getChild(i), sb, counter, depth + 1)
               }
+
+              private fun collectStructured(node: AccessibilityNodeInfo?, sb: StringBuilder, seen: HashSet<String>, counter: IntArray, depth: Int) {
+                  if (node == null || counter[0] > 220 || depth > 14) return
+                  counter[0]++
+                  if (node.isVisibleToUser) {
+                      val t = node.text?.toString()?.trim().orEmpty()
+                      val d = node.contentDescription?.toString()?.trim().orEmpty()
+                      val label = if (t.isNotEmpty()) t else d
+                      val r = Rect()
+                      node.getBoundsInScreen(r)
+                      if (node.isEditable) {
+                          val key = "input|$label|${r.top}"
+                          if (seen.add(key)) {
+                              sb.append("[ПОЛЕ ВВОДА: ").append(label.take(40)).append(" @").append(r.centerX()).append(",").append(r.centerY()).append("]\n")
+                          }
+                      } else if (node.isClickable && label.isNotEmpty() && label.length <= 40) {
+                          val key = "click|$label|${r.centerX()/20}|${r.centerY()/20}"
+                          if (seen.add(key)) {
+                              sb.append("[КНОПКА: ").append(label).append(" @").append(r.centerX()).append(",").append(r.centerY()).append("]\n")
+                          }
+                      } else if (label.isNotEmpty() && label.length <= 80) {
+                          val key = "text|$label"
+                          if (seen.add(key)) {
+                              sb.append(label).append("\n")
+                          }
+                      }
+                  }
+                  for (i in 0 until node.childCount) collectStructured(node.getChild(i), sb, seen, counter, depth + 1)
+              }
+
+              fun globalBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+              fun globalHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+              fun globalRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
 
               fun dismissKeyboard() {
                   val wins = windows ?: return
                   val hasIme = wins.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
                   if (hasIme) {
                       performGlobalAction(GLOBAL_ACTION_BACK)
-                      Thread.sleep(400)
+                      Thread.sleep(350)
+                  }
+              }
+
+              fun tap(x: Int, y: Int): Boolean {
+                  val path = Path()
+                  path.moveTo(x.toFloat(), y.toFloat())
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 120))
+                      .build()
+                  return dispatchGesture(gesture, null, null)
+              }
+
+              fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, duration: Long = 350): Boolean {
+                  val path = Path()
+                  path.moveTo(x1.toFloat(), y1.toFloat())
+                  path.lineTo(x2.toFloat(), y2.toFloat())
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, duration.coerceAtLeast(100)))
+                      .build()
+                  return dispatchGesture(gesture, null, null)
+              }
+
+              fun scroll(direction: String): Boolean {
+                  val dm = resources.displayMetrics
+                  val cx = dm.widthPixels / 2
+                  val cy = dm.heightPixels / 2
+                  return if (direction.contains("up", true) || direction.contains("вверх", true)) {
+                      swipe(cx, cy + 350, cx, cy - 350)
+                  } else {
+                      swipe(cx, cy + 350, cx, cy - 350)
                   }
               }
 
               fun clickByText(target: String): Boolean {
                   val root = rootInActiveWindow ?: return false
-                  val node = findNodeByTexts(root, listOf(target), excludeEditable = true) ?: return false
+                  val node = findNodeByTexts(root, listOf(target), excludeEditable = true)
+                  if (node == null) {
+                      AgentLog.log("Текст не найден: $target")
+                      return false
+                  }
                   return clickNode(node)
               }
 
@@ -242,73 +326,64 @@ jobs:
                   val rect = Rect()
                   node.getBoundsInScreen(rect)
                   if (rect.width() <= 0 || rect.height() <= 0) return false
-                  val path = Path()
-                  path.moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())
-                  val gesture = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(path, 0, 120))
-                      .build()
-                  return dispatchGesture(gesture, null, null)
+                  return tap(rect.centerX(), rect.centerY())
               }
 
-              fun typeAndSend(text: String): Boolean {
-                  var root = rootInActiveWindow ?: return false
-                  var editable = findBottomEditable(root)
-                  if (editable == null) {
-                      AgentLog.log("Не нашёл поле ввода")
-                      return false
-                  }
-
+              fun focusInput(): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  val editable = findBottomEditable(root) ?: return false
                   if (!clickNode(editable)) editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                  Thread.sleep(600)
+                  return true
+              }
 
+              fun typeText(text: String): Boolean {
+                  var root = rootInActiveWindow ?: return false
+                  var editable = findBottomEditable(root) ?: return false
+                  if (!clickNode(editable)) editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                  Thread.sleep(450)
                   root = rootInActiveWindow ?: root
                   editable = findBottomEditable(root) ?: editable
 
                   val clearArgs = Bundle()
                   clearArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
                   editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
-                  Thread.sleep(150)
+                  Thread.sleep(120)
 
                   val args = Bundle()
                   args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                  val setOk = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                  if (!setOk) {
-                      AgentLog.log("Не удалось вставить текст в поле")
-                      return false
-                  }
-                  Thread.sleep(700)
+                  return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+              }
 
-                  val root2 = rootInActiveWindow ?: root
+              fun sendText(): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  val editable = findBottomEditable(root)
                   val sendLabels = listOf(
                       "Отправить", "Send", "Submit", "отправ", "Отправить сообщение",
                       "Send message", "Стрелка", "Отправить запрос"
                   )
-                  val btn = findNodeByTexts(root2, sendLabels, excludeEditable = true)
-                      ?: findBottomRightClickable(root2, editable)
+                  val btn = findNodeByTexts(root, sendLabels, excludeEditable = true)
+                      ?: findBottomRightClickable(root, editable)
                   if (btn != null && clickNode(btn)) {
-                      AgentLog.log("Нажал кнопку отправки")
-                      Thread.sleep(400)
+                      Thread.sleep(350)
                       dismissKeyboard()
                       return true
                   }
-                  if (Build.VERSION.SDK_INT >= 30) {
+                  if (Build.VERSION.SDK_INT >= 30 && editable != null) {
                       val ok = editable.performAction(
                           AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
                       )
                       if (ok) {
-                          AgentLog.log("Отправил через IME_ENTER")
-                          Thread.sleep(400)
+                          Thread.sleep(350)
                           dismissKeyboard()
                           return true
                       }
                   }
-                  AgentLog.log("Текст вставлен, но отправка не сработала")
                   return false
               }
 
               private fun findBottomEditable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
                   val candidates = ArrayList<AccessibilityNodeInfo>()
-                  collectEditables(root, candidates)
+                  collectEditables(root, candidates, intArrayOf(0), 0)
                   if (candidates.isEmpty()) return null
                   val dm = resources.displayMetrics
                   val filtered = candidates.filter { n ->
@@ -328,15 +403,16 @@ jobs:
                   }
               }
 
-              private fun collectEditables(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo>) {
-                  if (node == null) return
+              private fun collectEditables(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo>, counter: IntArray, depth: Int) {
+                  if (node == null || counter[0] > 220 || depth > 14) return
+                  counter[0]++
                   if (node.isVisibleToUser && node.isEditable) list.add(node)
-                  for (i in 0 until node.childCount) collectEditables(node.getChild(i), list)
+                  for (i in 0 until node.childCount) collectEditables(node.getChild(i), list, counter, depth + 1)
               }
 
               private fun findBottomRightClickable(root: AccessibilityNodeInfo, exclude: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
                   val list = ArrayList<AccessibilityNodeInfo>()
-                  collectClickables(root, list)
+                  collectClickables(root, list, intArrayOf(0), 0)
                   if (list.isEmpty()) return null
                   val dm = resources.displayMetrics
                   val bottomList = list.filter {
@@ -354,10 +430,11 @@ jobs:
                   }
               }
 
-              private fun collectClickables(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo>) {
-                  if (node == null) return
+              private fun collectClickables(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo>, counter: IntArray, depth: Int) {
+                  if (node == null || counter[0] > 220 || depth > 14) return
+                  counter[0]++
                   if (node.isVisibleToUser && node.isClickable) list.add(node)
-                  for (i in 0 until node.childCount) collectClickables(node.getChild(i), list)
+                  for (i in 0 until node.childCount) collectClickables(node.getChild(i), list, counter, depth + 1)
               }
 
               private fun findNodeByTexts(node: AccessibilityNodeInfo?, targets: List<String>, excludeEditable: Boolean): AccessibilityNodeInfo? {
@@ -371,8 +448,8 @@ jobs:
                   }
                   val t = node.text?.toString()?.trim() ?: ""
                   val d = node.contentDescription?.toString()?.trim() ?: ""
-                  val shortMatch = (t.isNotEmpty() && t.length <= 28 && targets.any { t.equals(it, true) || t.contains(it, true) }) ||
-                      (d.isNotEmpty() && d.length <= 28 && targets.any { d.equals(it, true) || d.contains(it, true) })
+                  val shortMatch = (t.isNotEmpty() && t.length <= 30 && targets.any { t.equals(it, true) || t.contains(it, true) }) ||
+                      (d.isNotEmpty() && d.length <= 30 && targets.any { d.equals(it, true) || d.contains(it, true) })
                   if (shortMatch && (!excludeEditable || !node.isEditable)) return node
                   for (i in 0 until node.childCount) {
                       val res = findNodeByTexts(node.getChild(i), targets, excludeEditable)
@@ -389,130 +466,320 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.net.Uri
+          import org.json.JSONArray
           import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
           import java.net.URLEncoder
 
           object AgentEngine {
               @Volatile private var running = false
-              private val allowedActions = setOf("open_app", "open_url", "click_text", "read_screen", "done")
+              @Volatile private var stopRequested = false
+              private val allowedActions = setOf(
+                  "tap", "click_text", "type_text", "send", "swipe", "scroll",
+                  "back", "home", "recents", "open_app", "open_url",
+                  "wait", "read_screen", "done", "fail"
+              )
+
+              fun stop() {
+                  stopRequested = true
+                  AgentLog.log("Запрошена остановка агента")
+              }
+
+              fun isRunning(): Boolean = running
 
               fun runTask(context: Context, task: String, log: (String) -> Unit, onFinished: () -> Unit = {}) {
                   if (task.isBlank()) { log("Пустая задача"); onFinished(); return }
                   if (running) { log("Агент уже выполняет задачу"); onFinished(); return }
                   running = true
+                  stopRequested = false
 
                   Thread {
                       try {
                           val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
                           val localFirst = prefs.getBoolean("local_first", true)
+                          val useApi = prefs.getBoolean("use_api", false)
+                          val apiKey = prefs.getString("api_key", "").trim()
+                          val baseUrl = prefs.getString("api_url", "https://api.deepseek.com/chat/completions").trim()
+                          val model = prefs.getString("api_model", "deepseek-chat").trim()
+
+                          val apiMode = useApi && apiKey.isNotEmpty()
+                          if (useApi && apiKey.isEmpty()) {
+                              log("Включён API-режим, но ключ пустой — переключаюсь на UI-мост")
+                          }
 
                           if (localFirst) {
                               val handled = tryLocal(context, task, log)
                               if (handled) return@Thread
-                              log("Локально не распознано, пробую через DeepSeek...")
                           }
 
                           val service = AgentAccessibilityService.instance
                           if (service == null) { log("Служба доступности не запущена"); return@Thread }
 
-                          val rawScreen = service.readScreenText()
-                          val screenShort = rawScreen
-                              .take(350)
-                              .replace("\"", "'")
-                              .replace("{", "(")
-                              .replace("}", ")")
-                              .replace("\n", " ")
-                          log("Экран: ${screenShort.take(120)}...")
+                          val maxSteps = if (apiMode) 12 else 4
+                          val history = ArrayList<String>()
+                          val apiMessages = JSONArray()
+                          var finished = false
 
-                          val prompt = "Новая задача, игнорируй предыдущий контекст.\n" +
-                              "Задача: $task\n" +
-                              "Ты — агент управления Android. Ответь СТРОГО одним JSON без markdown. " +
-                              "В JSON должно быть поле action и нужное поле. Допустимые значения: open_app (package), open_url (url), click_text (text), read_screen, done (message). " +
-                              "Экран до открытия: $screenShort"
+                          for (step in 1..maxSteps) {
+                              if (stopRequested) { log("Остановлено пользователем"); break }
 
-                          val deepseekPkg = findDeepSeekPackage(context)
-                          if (deepseekPkg != null) {
-                              log("Открываю DeepSeek: $deepseekPkg")
-                              val i = context.packageManager.getLaunchIntentForPackage(deepseekPkg)
-                              if (i != null) {
-                                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                  context.startActivity(i)
-                                  sleep(4000)
-                              }
-                          } else {
-                              log("DeepSeek не найден, открываю chat.deepseek.com")
-                              val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.deepseek.com/"))
-                              i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                              context.startActivity(i)
-                              sleep(7000)
-                          }
+                              val obs = service.describeScreen()
+                              log("Шаг $step | Окно: ${service.currentPackage()}")
 
-                          log("Окно: ${service.currentPackage()}")
-                          val typed = service.typeAndSend(prompt)
-                          log("Отправлено в DeepSeek: $typed")
-                          if (!typed) return@Thread
+                              val stepPrompt = buildStepPrompt(task, obs, history, step, maxSteps)
 
-                          var last = ""
-                          var stable = 0
-                          var elapsed = 0
-                          var response: String? = null
-                          while (elapsed < 60000) {
-                              sleep(1500)
-                              elapsed += 1500
-                              val cur = service.readScreenText()
-                              val candidate = extractJson(cur)
-                              if (candidate != null) {
-                                  if (cur == last) stable++ else { stable = 0; last = cur }
-                                  if (stable >= 2 && elapsed >= 3000) {
-                                      response = candidate
+                              val rawReply = if (apiMode) {
+                                  val msgs = JSONArray()
+                                  msgs.put(JSONObject().apply {
+                                      put("role", "system")
+                                      put("content", "Ты — автономный Android-агент. Отвечай ТОЛЬКО валидным JSON без markdown.")
+                                  })
+                                  for (i in 0 until apiMessages.length()) msgs.put(apiMessages.get(i))
+                                  msgs.put(JSONObject().apply {
+                                      put("role", "user")
+                                      put("content", stepPrompt)
+                                  })
+                                  val reply = callApi(baseUrl, apiKey, model, msgs, log)
+                                  if (reply.isBlank()) {
+                                      log("Пустой ответ API")
                                       break
                                   }
+                                  apiMessages.put(JSONObject().apply { put("role", "user"); put("content", stepPrompt) })
+                                  apiMessages.put(JSONObject().apply { put("role", "assistant"); put("content", reply) })
+                                  reply
                               } else {
-                                  last = cur
-                                  stable = 0
+                                  callViaUiBridge(context, service, stepPrompt, log)
                               }
+
+                              if (stopRequested) break
+
+                              val json = extractJson(rawReply)
+                              if (json == null) {
+                                  log("Не удалось извлечь JSON из ответа: ${rawReply.take(200)}")
+                                  break
+                              }
+
+                              val obj = try { JSONObject(json) } catch (_: Exception) { null }
+                              if (obj == null) {
+                                  log("Некорректный JSON: $json")
+                                  break
+                              }
+
+                              val action = obj.optString("action").trim().lowercase()
+                              val thought = obj.optString("thought", "")
+                              log("Действие [$step]: $action ${thought.take(80)}")
+
+                              if (action !in allowedActions) {
+                                  log("Неизвестное действие: $action")
+                                  history.add("Шаг $step: неизвестное действие $action")
+                                  continue
+                              }
+
+                              val resultMsg = executeAction(context, service, obj, log)
+                              history.add("Шаг $step: $action -> $resultMsg")
+
+                              if (action == "done" || action == "fail") {
+                                  finished = true
+                                  break
+                              }
+
+                              sleep(1200)
                           }
 
-                          if (response == null) {
-                              response = extractJson(service.readScreenText())
-                          }
-                          if (response == null) {
-                              log("Не нашёл JSON в ответе DeepSeek")
-                              return@Thread
-                          }
-
-                          val obj = JSONObject(response)
-                          log("Команда: $response")
-                          when (obj.optString("action")) {
-                              "open_app" -> {
-                                  val target = obj.optString("package")
-                                  if (!openAppSmart(context, target, log)) {
-                                      log("Приложение не найдено: $target")
-                                  }
-                              }
-                              "open_url" -> {
-                                  val url = obj.optString("url")
-                                  if (url.isNotBlank()) openUrl(context, url, null, log)
-                              }
-                              "click_text" -> log("Клик: " + service.clickByText(obj.getString("text")))
-                              "read_screen" -> log(service.readScreenText().replace("\n", " | "))
-                              "done" -> log("Готово: ${obj.optString("message")}")
-                              else -> log("Неизвестное действие: ${obj.optString("action")}")
+                          if (finished) {
+                              log("Задача завершена агентом")
+                          } else if (stopRequested) {
+                              log("Задача остановлена")
+                          } else {
+                              log("Достигнут лимит шагов")
                           }
                       } catch (e: Exception) {
-                          log("Ошибка: ${e.message}")
+                          log("Ошибка агента: ${e.message}")
                       } finally {
                           running = false
+                          stopRequested = false
                           onFinished()
                       }
                   }.start()
+              }
+
+              private fun buildStepPrompt(task: String, obs: String, history: List<String>, step: Int, maxSteps: Int): String {
+                  val histText = if (history.isEmpty()) "нет" else history.takeLast(4).joinToString("; ")
+                  return "Задача пользователя: $task\n" +
+                      "Шаг: $step из $maxSteps\n" +
+                      "История предыдущих действий: $histText\n" +
+                      "Текущий экран:\n$obs\n\n" +
+                      "Выбери ОДНО действие и верни СТРОГО JSON:\n" +
+                      "{\"thought\":\"краткое объяснение\",\"action\":\"...\", ...}\n" +
+                      "Доступные action:\n" +
+                      "- tap (x:int, y:int)\n" +
+                      "- click_text (text:string)\n" +
+                      "- type_text (text:string)\n" +
+                      "- send\n" +
+                      "- swipe (x1,y1,x2,y2, duration:long)\n" +
+                      "- scroll (direction:\"down\"|\"up\")\n" +
+                      "- back | home | recents\n" +
+                      "- open_app (package:string)\n" +
+                      "- open_url (url:string)\n" +
+                      "- wait (ms:int)\n" +
+                      "- read_screen\n" +
+                      "- done (message:string)\n" +
+                      "- fail (message:string)\n" +
+                      "Никакого текста кроме JSON."
+              }
+
+              private fun callApi(baseUrl: String, apiKey: String, model: String, messages: JSONArray, log: (String) -> Unit): String {
+                  var conn: HttpURLConnection? = null
+                  try {
+                      val url = URL(baseUrl)
+                      conn = (url.openConnection() as HttpURLConnection).apply {
+                          requestMethod = "POST"
+                          connectTimeout = 15000
+                          readTimeout = 45000
+                          setRequestProperty("Content-Type", "application/json")
+                          setRequestProperty("Authorization", "Bearer $apiKey")
+                          doOutput = true
+                      }
+                      val body = JSONObject().apply {
+                          put("model", model)
+                          put("messages", messages)
+                          put("temperature", 0.2)
+                      }.toString()
+                      conn.outputStream.use { it.write(body.toByteArray()) }
+
+                      val code = conn.responseCode
+                      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                      val respText = stream?.bufferedReader()?.readText().orEmpty()
+                      if (code !in 200..299) {
+                          log("API HTTP $code: ${respText.take(300)}")
+                          return ""
+                      }
+                      val json = JSONObject(respText)
+                      return json.optJSONArray("choices")
+                          ?.optJSONObject(0)
+                          ?.optJSONObject("message")
+                          ?.optString("content")
+                          .orEmpty()
+                  } catch (e: Exception) {
+                      log("Ошибка API: ${e.message}")
+                      return ""
+                  } finally {
+                      try { conn?.disconnect() } catch (_: Exception) {}
+                  }
+              }
+
+              private fun callViaUiBridge(context: Context, service: AgentAccessibilityService, prompt: String, log: (String) -> Unit): String {
+                  val deepseekPkg = findDeepSeekPackage(context)
+                  if (deepseekPkg != null) {
+                      log("UI-мост: открываю $deepseekPkg")
+                      val i = context.packageManager.getLaunchIntentForPackage(deepseekPkg)
+                      if (i != null) {
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          context.startActivity(i)
+                          sleep(3200)
+                      }
+                  } else {
+                      log("UI-мост: открываю chat.deepseek.com")
+                      val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.deepseek.com/"))
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      context.startActivity(i)
+                      sleep(6000)
+                  }
+
+                  val ok = service.typeText(prompt) && service.sendText()
+                  log("UI-мост: отправка $ok")
+                  if (!ok) return ""
+
+                  var last = ""
+                  var stable = 0
+                  var elapsed = 0
+                  while (elapsed < 45000) {
+                      if (stopRequested) break
+                      sleep(1500)
+                      elapsed += 1500
+                      val cur = service.readScreenText()
+                      if (extractJson(cur) != null) {
+                          if (cur == last) stable++ else { stable = 0; last = cur }
+                          if (stable >= 1 && elapsed >= 3000) return cur
+                      } else {
+                          last = cur
+                          stable = 0
+                      }
+                  }
+                  return service.readScreenText()
+              }
+
+              private fun executeAction(context: Context, service: AgentAccessibilityService, obj: JSONObject, log: (String) -> Unit): String {
+                  return try {
+                      when (obj.optString("action").lowercase()) {
+                          "tap" -> {
+                              val x = obj.optInt("x", -1)
+                              val y = obj.optInt("y", -1)
+                              if (x < 0 || y < 0) "неверные координаты"
+                              else if (service.tap(x, y)) "тап ($x,$y)" else "тап не выполнен"
+                          }
+                          "click_text" -> {
+                              val text = obj.optString("text")
+                              if (service.clickByText(text)) "клик «$text»" else "текст «$text» не найден"
+                          }
+                          "type_text" -> {
+                              val text = obj.optString("text")
+                              if (service.typeText(text)) "введён текст" else "поле ввода не найдено"
+                          }
+                          "send" -> {
+                              if (service.sendText()) "отправлено" else "кнопка отправки не найдена"
+                          }
+                          "swipe" -> {
+                              val ok = service.swipe(
+                                  obj.optInt("x1", 500),
+                                  obj.optInt("y1", 1200),
+                                  obj.optInt("x2", 500),
+                                  obj.optInt("y2", 400),
+                                  obj.optLong("duration", 350)
+                              )
+                              if (ok) "свайп выполнен" else "свайп не выполнен"
+                          }
+                          "scroll" -> {
+                              val dir = obj.optString("direction", "down")
+                              if (service.scroll(dir)) "скролл $dir" else "скролл не выполнен"
+                          }
+                          "back" -> if (service.globalBack()) "назад" else "ошибка назад"
+                          "home" -> if (service.globalHome()) "домой" else "ошибка домой"
+                          "recents" -> if (service.globalRecents()) "недавние" else "ошибка недавние"
+                          "open_app" -> {
+                              val pkg = obj.optString("package")
+                              if (openAppSmart(context, pkg, log)) "открыто $pkg" else "приложение не найдено $pkg"
+                          }
+                          "open_url" -> {
+                              val url = obj.optString("url")
+                              if (url.isNotBlank() && openUrl(context, url, null, log)) "открыт URL $url" else "ошибка URL"
+                          }
+                          "wait" -> {
+                              val ms = obj.optInt("ms", 1000).coerceIn(100, 10000)
+                              sleep(ms.toLong())
+                              "ожидание $ms мс"
+                          }
+                          "read_screen" -> "экран прочитан"
+                          "done" -> {
+                              log("Готово: ${obj.optString("message")}")
+                              "done"
+                          }
+                          "fail" -> {
+                              log("Провал: ${obj.optString("message")}")
+                              "fail"
+                          }
+                          else -> "неизвестное действие"
+                      }
+                  } catch (e: Exception) {
+                      "ошибка действия: ${e.message}"
+                  }
               }
 
               private fun tryLocal(context: Context, task: String, log: (String) -> Unit): Boolean {
                   val lower = normalize(task)
                   if (lower.isBlank()) return false
 
-                  // 1. Прямой URL
                   val urlRegex = Regex("(https?://\\S+|www\\.\\S+)", RegexOption.IGNORE_CASE)
                   val urlMatch = urlRegex.find(task)
                   if (urlMatch != null) {
@@ -522,11 +789,10 @@ jobs:
                       return openUrl(context, url, null, log)
                   }
 
-                  // 2. YouTube
                   val hasYt = listOf("ютуб", "youtube", "ютьюб").any { lower.contains(it) }
                   if (hasYt) {
                       val directOpen = Regex("^(открой|запусти|включи|открыть|запустить|включить)\\s+(ютуб|youtube|ютьюб)\\s*[.!?]*$").matches(lower) ||
-                          lower == "ютуб" || lower == "youtube" || lower == "ютьюб"
+                          lower in listOf("ютуб", "youtube", "ютьюб")
                       if (directOpen) {
                           log("Локально: открываю YouTube")
                           return openAppOrUrl(context, "com.google.android.youtube", "https://m.youtube.com", log)
@@ -544,7 +810,6 @@ jobs:
                       return openAppOrUrl(context, "com.google.android.youtube", "https://m.youtube.com", log)
                   }
 
-                  // 3. Twitch
                   val hasTwitch = listOf("твич", "твитч", "twitch").any { lower.contains(it) }
                   if (hasTwitch) {
                       val openOnly = Regex("^(открой|запусти|включи|открыть|запустить|включить)\\s+(твич|твитч|twitch)\\s*[.!?]*$").matches(lower) ||
@@ -563,7 +828,6 @@ jobs:
                       return openAppOrUrl(context, "tv.twitch.android.app", "https://www.twitch.tv", log)
                   }
 
-                  // 4. Google
                   if (lower.startsWith("загугли") || lower.contains("найди в гугле") || lower.contains("поиск в гугле")) {
                       val q = cleanQuery(task, listOf("загугли", "найди", "поиск", "в", "гугле", "google", "пожалуйста"))
                       if (q.isNotBlank()) {
@@ -573,8 +837,7 @@ jobs:
                       }
                   }
 
-                  // 5. Сайт по домену
-                  val siteRegex = Regex("^(?iu)(открой|зайди|перейди|открыть|зайти|перейти)\\s+(сайт\\s+)?([a-z0-9а-я.-]+\\.[a-zа-я]{2,}\\S*)\\s*$")
+                  val siteRegex = Regex("(?iu)(открой|зайди|перейди|открыть|зайти|перейти)\\s+(сайт\\s+)?([a-z0-9а-я.-]+\\.[a-zа-я]{2,}\\S*)\\s*$")
                   val siteMatch = siteRegex.find(lower)
                   if (siteMatch != null) {
                       var domain = siteMatch.groupValues[3]
@@ -583,7 +846,6 @@ jobs:
                       return openUrl(context, domain, null, log)
                   }
 
-                  // 6. Приложения
                   val openMatch = Regex("(?iu)(открой|запусти|включи|открыть|запустить|включить)\\s+(.+)").find(task.trim())
                   val rawTarget = if (openMatch != null) openMatch.groupValues[2].trim()
                       else if (!task.contains(" ") && task.trim().length > 1) task.trim() else null
@@ -621,16 +883,6 @@ jobs:
                           if (found != null) {
                               log("Локально: открываю ${found.second}")
                               return openAppOrUrl(context, found.first, null, log)
-                          }
-
-                          if (targetNorm.contains("браузер") || targetNorm.contains("browser")) {
-                              val browser = findAppByLabel(context, "браузер")
-                                  ?: findAppByLabel(context, "chrome")
-                                  ?: findAppByLabel(context, "yandex")
-                              if (browser != null) {
-                                  log("Локально: открываю ${browser.second}")
-                                  return openAppOrUrl(context, browser.first, "https://ya.ru", log)
-                              }
                           }
                       }
                   }
@@ -767,12 +1019,6 @@ jobs:
 
               private fun extractJson(raw: String): String? {
                   val text = raw.replace(" | ", "\n")
-                  val promptIdx = text.lastIndexOf("Задача:")
-                  val source = if (promptIdx >= 0) text.substring(promptIdx) else text
-                  return findLastValidJson(source)
-              }
-
-              private fun findLastValidJson(text: String): String? {
                   val indices = ArrayList<Int>()
                   var pos = 0
                   while (true) {
@@ -798,7 +1044,7 @@ jobs:
                           val candidate = text.substring(start, end + 1)
                           try {
                               val obj = JSONObject(candidate)
-                              if (obj.optString("action") in allowedActions) return candidate
+                              if (obj.optString("action").lowercase() in allowedActions) return candidate
                           } catch (_: Exception) {}
                       }
                   }
@@ -838,6 +1084,7 @@ jobs:
           import android.widget.TextView
           import androidx.core.app.NotificationCompat
           import androidx.core.content.ContextCompat
+          import kotlin.math.abs
 
           class VoiceCommandService : Service(), RecognitionListener {
               companion object {
@@ -875,6 +1122,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val action = intent?.action ?: ACTION_START
                   if (action == ACTION_STOP) {
+                      AgentEngine.stop()
                       getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("bg", false).apply()
                       stopListening()
                       removeOverlay()
@@ -907,7 +1155,7 @@ jobs:
                               startListening()
                           } else {
                               stopListening()
-                              updateForegroundIdle("Кнопка 🎙: нажми для голосовой команды")
+                              updateForegroundIdle("Кнопка 🎙: нажми для команды")
                           }
                       }
                   }
@@ -992,7 +1240,7 @@ jobs:
                               MotionEvent.ACTION_MOVE -> {
                                   val dx = event.rawX.toInt() - touchX
                                   val dy = event.rawY.toInt() - touchY
-                                  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true
+                                  if (abs(dx) > 10 || abs(dy) > 10) moved = true
                                   params.x = initialX + dx
                                   params.y = initialY + dy
                                   wm.updateViewLayout(btn, params)
@@ -1034,11 +1282,7 @@ jobs:
                   val openPi = PendingIntent.getActivity(this, 0, openIntent, flags)
 
                   val listenIntent = Intent(this, VoiceCommandService::class.java).setAction(ACTION_LISTEN)
-                  val listenPi = if (Build.VERSION.SDK_INT >= 26) {
-                      PendingIntent.getForegroundService(this, 1, listenIntent, flags)
-                  } else {
-                      PendingIntent.getService(this, 1, listenIntent, flags)
-                  }
+                  val listenPi = PendingIntent.getForegroundService(this, 1, listenIntent, flags)
 
                   val stopIntent = Intent(this, VoiceCommandService::class.java).setAction(ACTION_STOP)
                   val stopPi = PendingIntent.getService(this, 2, stopIntent, flags)
@@ -1068,7 +1312,7 @@ jobs:
                   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                       AgentLog.log("Распознавание речи недоступно")
                       oneShot = false
-                      updateForegroundIdle("Распознавание речи недоступно")
+                      updateForegroundIdle("Распознавание недоступно")
                       return
                   }
                   if (!::recognizer.isInitialized) initRecognizer()
@@ -1097,7 +1341,7 @@ jobs:
                   val loopEnabled = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("wake_loop", false)
                   if (!loopEnabled || oneShot) {
                       stopListening()
-                      updateForegroundIdle("Кнопка 🎙: нажми для голосовой команды")
+                      updateForegroundIdle("Кнопка 🎙: нажми для команды")
                       return
                   }
                   updateForegroundMic("Фоновый режим: скажи «Джарвис, ...»")
@@ -1211,11 +1455,14 @@ jobs:
           package com.deepseek.pocketagent
 
           import android.Manifest
+          import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.graphics.Color
           import android.net.Uri
           import android.os.Build
           import android.os.Bundle
+          import android.os.PowerManager
           import android.provider.Settings
           import android.widget.Button
           import android.widget.CheckBox
@@ -1228,104 +1475,230 @@ jobs:
 
           class MainActivity : AppCompatActivity() {
               private lateinit var taskInput: EditText
+              private lateinit var apiKeyInput: EditText
+              private lateinit var apiUrlInput: EditText
+              private lateinit var apiModelInput: EditText
               private lateinit var logView: TextView
+              private lateinit var statusView: TextView
               private var pendingStart = false
               private var pendingAction: String = VoiceCommandService.ACTION_START
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  val prefs = getSharedPreferences("agent", MODE_PRIVATE)
 
                   val layout = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(32, 32, 32, 32)
+                      setPadding(28, 28, 28, 28)
+                      setBackgroundColor(Color.parseColor("#0E0B18"))
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "🤖 PocketAgent 10.0 (Buddy-клон)"
+                      textSize = 18f
+                      setTextColor(Color.parseColor("#7BE9FF"))
+                      setPadding(0, 0, 0, 12)
+                  }
+
+                  statusView = TextView(this).apply {
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#D8E6FF"))
+                      setPadding(0, 0, 0, 10)
+                  }
+
+                  val btnStatus = Button(this).apply {
+                      text = "Проверить доступы"
+                      setOnClickListener { refreshStatus(); AgentLog.log(statusText()) }
+                  }
+
+                  val btnOverlay = Button(this).apply {
+                      text = "Разрешить поверх окон"
+                      setOnClickListener {
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      }
+                  }
+
+                  val btnBattery = Button(this).apply {
+                      text = "Отключить оптимизацию батареи"
+                      setOnClickListener {
+                          try {
+                              val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                              startActivity(i)
+                          } catch (_: Exception) {
+                              startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                          }
+                      }
                   }
 
                   taskInput = EditText(this).apply {
-                      hint = "Задача: открой Twitch"
+                      hint = "Задача: открой Twitch и включи стрим..."
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#8B9BB8"))
                   }
 
-                  logView = TextView(this).apply { text = "Лог:\n" }
+                  val btnRun = Button(this).apply {
+                      text = "▶ Запустить агента"
+                      setOnClickListener {
+                          val task = taskInput.text.toString().trim()
+                          if (task.isNotEmpty()) {
+                              AgentEngine.runTask(applicationContext, task, { AgentLog.log(it) })
+                          }
+                      }
+                  }
+
+                  val btnStopAgent = Button(this).apply {
+                      text = "⏹ Стоп агента"
+                      setOnClickListener { AgentEngine.stop() }
+                  }
+
+                  val btnBg = Button(this).apply {
+                      text = "🎙 Запустить плавающую кнопку"
+                      setOnClickListener { checkOverlayAndStart() }
+                  }
+
+                  val btnListen = Button(this).apply {
+                      text = "🎤 Слушать сейчас (1 раз)"
+                      setOnClickListener { ensurePermissionsAndStart(VoiceCommandService.ACTION_LISTEN) }
+                  }
+
+                  val btnStop = Button(this).apply {
+                      text = "⏹ Остановить голосовой сервис"
+                      setOnClickListener {
+                          stopService(Intent(this@MainActivity, VoiceCommandService::class.java))
+                          prefs.edit().putBoolean("bg", false).apply()
+                      }
+                  }
+
+                  val chkLocal = CheckBox(this).apply {
+                      text = "Сначала выполнять локально (без ИИ)"
+                      setTextColor(Color.WHITE)
+                      isChecked = prefs.getBoolean("local_first", true)
+                      setOnCheckedChangeListener { _, checked ->
+                          prefs.edit().putBoolean("local_first", checked).apply()
+                      }
+                  }
+
+                  val chkApi = CheckBox(this).apply {
+                      text = "Использовать API (DeepSeek/OpenAI) — многошаговый режим"
+                      setTextColor(Color.WHITE)
+                      isChecked = prefs.getBoolean("use_api", false)
+                      setOnCheckedChangeListener { _, checked ->
+                          prefs.edit().putBoolean("use_api", checked).apply()
+                      }
+                  }
+
+                  apiKeyInput = EditText(this).apply {
+                      hint = "API Key (sk-...) — хранится как пароль"
+                      setText(prefs.getString("api_key", ""))
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#8B9BB8"))
+                      inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  }
+
+                  apiUrlInput = EditText(this).apply {
+                      hint = "Base URL"
+                      setText(prefs.getString("api_url", "https://api.deepseek.com/chat/completions"))
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#8B9BB8"))
+                  }
+
+                  apiModelInput = EditText(this).apply {
+                      hint = "Model"
+                      setText(prefs.getString("api_model", "deepseek-chat"))
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.parseColor("#8B9BB8"))
+                  }
+
+                  val btnSaveApi = Button(this).apply {
+                      text = "💾 Сохранить настройки API"
+                      setOnClickListener {
+                          prefs.edit()
+                              .putString("api_key", apiKeyInput.text.toString().trim())
+                              .putString("api_url", apiUrlInput.text.toString().trim())
+                              .putString("api_model", apiModelInput.text.toString().trim())
+                              .apply()
+                          AgentLog.log("Настройки API сохранены")
+                      }
+                  }
+
+                  val chkWake = CheckBox(this).apply {
+                      text = "Требовать слово «Джарвис»"
+                      setTextColor(Color.WHITE)
+                      isChecked = prefs.getBoolean("wake_required", true)
+                      setOnCheckedChangeListener { _, checked ->
+                          prefs.edit().putBoolean("wake_required", checked).apply()
+                      }
+                  }
+
+                  val chkLoop = CheckBox(this).apply {
+                      text = "Постоянно слушать в фоне (микрофон всегда вкл)"
+                      setTextColor(Color.WHITE)
+                      isChecked = prefs.getBoolean("wake_loop", false)
+                      setOnCheckedChangeListener { _, checked ->
+                          prefs.edit().putBoolean("wake_loop", checked).apply()
+                          if (prefs.getBoolean("bg", false)) {
+                              startVoiceService(VoiceCommandService.ACTION_START)
+                          }
+                      }
+                  }
+
+                  logView = TextView(this).apply {
+                      text = "Лог:\n"
+                      textSize = 12f
+                      setTextColor(Color.parseColor("#B8D4F2"))
+                      setPadding(0, 8, 0, 0)
+                  }
                   val scroll = ScrollView(this).apply { addView(logView) }
 
                   AgentLog.listener = { msg ->
                       runOnUiThread { logView.append(msg + "\n") }
                   }
 
-                  val btnRun = Button(this).apply {
-                      text = "Выполнить"
-                      setOnClickListener {
-                          AgentEngine.runTask(applicationContext, taskInput.text.toString(), { AgentLog.log(it) })
-                      }
-                  }
-
-                  val btnBg = Button(this).apply {
-                      text = "Запустить плавающую кнопку 🎙"
-                      setOnClickListener { checkOverlayAndStart() }
-                  }
-
-                  val btnListen = Button(this).apply {
-                      text = "Слушать сейчас (1 раз)"
-                      setOnClickListener { ensurePermissionsAndStart(VoiceCommandService.ACTION_LISTEN) }
-                  }
-
-                  val btnStop = Button(this).apply {
-                      text = "Стоп"
-                      setOnClickListener {
-                          stopService(Intent(this@MainActivity, VoiceCommandService::class.java))
-                          getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("bg", false).apply()
-                      }
-                  }
-
-                  val chkLocal = CheckBox(this).apply {
-                      text = "Сначала выполнять локально (не открывать DeepSeek)"
-                      isChecked = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("local_first", true)
-                      setOnCheckedChangeListener { _, checked ->
-                          getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("local_first", checked).apply()
-                          AgentLog.log(if (checked) "Локальный быстрый запуск включён" else "Все задачи будут идти через DeepSeek")
-                      }
-                  }
-
-                  val chkWake = CheckBox(this).apply {
-                      text = "Требовать слово «Джарвис»"
-                      isChecked = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("wake_required", true)
-                      setOnCheckedChangeListener { _, checked ->
-                          getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("wake_required", checked).apply()
-                          AgentLog.log(if (checked) "Нужно слово «Джарвис»" else "Без кодового слова")
-                      }
-                  }
-
-                  val chkLoop = CheckBox(this).apply {
-                      text = "Постоянно слушать в фоне (микрофон всегда вкл)"
-                      isChecked = getSharedPreferences("agent", MODE_PRIVATE).getBoolean("wake_loop", false)
-                      setOnCheckedChangeListener { _, checked ->
-                          getSharedPreferences("agent", MODE_PRIVATE).edit().putBoolean("wake_loop", checked).apply()
-                          AgentLog.log(
-                              if (checked) "Фоновое прослушивание включено (микрофон активен постоянно)"
-                              else "Фоновое прослушивание выключено — только по кнопке 🎙"
-                          )
-                          if (getSharedPreferences("agent", MODE_PRIVATE).getBoolean("bg", false)) {
-                              startVoiceService(VoiceCommandService.ACTION_START)
-                          }
-                      }
-                  }
-
+                  layout.addView(title)
+                  layout.addView(statusView)
+                  layout.addView(btnStatus)
+                  layout.addView(btnOverlay)
+                  layout.addView(btnBattery)
                   layout.addView(taskInput)
                   layout.addView(btnRun)
+                  layout.addView(btnStopAgent)
                   layout.addView(btnBg)
                   layout.addView(btnListen)
                   layout.addView(btnStop)
                   layout.addView(chkLocal)
+                  layout.addView(chkApi)
+                  layout.addView(apiKeyInput)
+                  layout.addView(apiUrlInput)
+                  layout.addView(apiModelInput)
+                  layout.addView(btnSaveApi)
                   layout.addView(chkWake)
                   layout.addView(chkLoop)
                   layout.addView(scroll, LinearLayout.LayoutParams(
                       LinearLayout.LayoutParams.MATCH_PARENT,
-                      LinearLayout.LayoutParams.MATCH_PARENT
+                      700
                   ))
-                  setContentView(layout)
+
+                  val outerScroll = ScrollView(this).apply { addView(layout) }
+                  setContentView(outerScroll)
+                  refreshStatus()
+              }
+
+              private fun statusText(): String {
+                  val acc = AgentAccessibilityService.instance != null
+                  val overlay = Settings.canDrawOverlays(this)
+                  val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                  val batteryIgnored = pm.isIgnoringBatteryOptimizations(packageName)
+                  val mic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                  return "Доступность: ${if (acc) "ВКЛ" else "ВЫКЛ"} | Оверлей: ${if (overlay) "ВКЛ" else "ВЫКЛ"} | Микрофон: ${if (mic) "ВКЛ" else "ВЫКЛ"} | Батарея без оптимизации: ${if (batteryIgnored) "ДА" else "НЕТ"}"
+              }
+
+              private fun refreshStatus() {
+                  statusView.text = statusText()
               }
 
               override fun onResume() {
                   super.onResume()
+                  refreshStatus()
                   if (pendingStart && Settings.canDrawOverlays(this)) {
                       pendingStart = false
                       ensurePermissionsAndStart(pendingAction)
@@ -1336,10 +1709,8 @@ jobs:
                   if (!Settings.canDrawOverlays(this)) {
                       pendingStart = true
                       pendingAction = VoiceCommandService.ACTION_START
-                      AgentLog.log("Разреши «Поверх других приложений» для PocketAgent")
-                      val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                          Uri.parse("package:$packageName"))
-                      startActivity(i)
+                      AgentLog.log("Разреши «Поверх других приложений»")
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                       return
                   }
                   ensurePermissionsAndStart(VoiceCommandService.ACTION_START)
@@ -1367,11 +1738,7 @@ jobs:
                   if (requestCode == 100) {
                       val idx = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
                       val audioGranted = idx >= 0 && grantResults.getOrNull(idx) == PackageManager.PERMISSION_GRANTED
-                      if (audioGranted) {
-                          startVoiceService(pendingAction)
-                      } else {
-                          AgentLog.log("Нужно разрешение на микрофон")
-                      }
+                      if (audioGranted) startVoiceService(pendingAction) else AgentLog.log("Нужно разрешение на микрофон")
                   }
               }
 
