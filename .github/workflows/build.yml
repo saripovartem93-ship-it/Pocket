@@ -22,7 +22,9 @@ jobs:
       - name: Create project files
         run: |
           mkdir -p app/src/main/java/com/deepseek/pocketagent
-          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/XML
+          echo "android.useAndroidX=true" > gradle.properties
+echo "android.enableJetifier=true" >> gradle.properties
 
           echo 'pluginManagement {' > settings.gradle.kts
           echo '    repositories {' >> settings.gradle.kts
