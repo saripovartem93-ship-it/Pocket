@@ -15,7 +15,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v3
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
 
@@ -132,7 +132,7 @@ jobs:
               android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
               android:canPerformGestures="true"
               android:canRetrieveWindowContent="true"
-              android:description="@android:string/ok"
+              android:description="PocketAgent accessibility"
               android:notificationTimeout="100" />
           EOF
 
@@ -289,17 +289,15 @@ jobs:
                           val screen = AgentAccessibilityService.instance?.readScreenText() ?: ""
                           log("Экран: ${screen.take(200)}...")
 
-                          val prompt = """
-Ты — агент управления Android. Верни СТРОГО один JSON без текста вокруг.
-Действия:
-{"action":"open_app","package":"com.google.android.youtube"}
-{"action":"open_url","url":"https://youtube.com/results?search_query=..."}
-{"action":"click_text","text":"..."}
-{"action":"read_screen"}
-{"action":"done","message":"..."}
-Текущий экран: $screen
-Задача пользователя: $task
-                          """.trimIndent()
+                          val prompt = "Ты — агент управления Android. Верни СТРОГО один JSON без текста вокруг.\n" +
+                              "Действия:\n" +
+                              "{\"action\":\"open_app\",\"package\":\"com.google.android.youtube\"}\n" +
+                              "{\"action\":\"open_url\",\"url\":\"https://youtube.com/results?search_query=...\"}\n" +
+                              "{\"action\":\"click_text\",\"text\":\"...\"}\n" +
+                              "{\"action\":\"read_screen\"}\n" +
+                              "{\"action\":\"done\",\"message\":\"...\"}\n" +
+                              "Текущий экран: " + screen + "\n" +
+                              "Задача пользователя: " + task
 
                           val reply = callDeepSeek(apiKey, prompt)
                           log("DeepSeek: $reply")
@@ -361,7 +359,10 @@ jobs:
           EOF
 
       - name: Build APK
-        run: gradle assembleDebug
+        run: |
+          gradle wrapper --gradle-version 8.9
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
