@@ -66,8 +66,8 @@ jobs:
                   applicationId = "com.deepseek.pocketagent"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 14
-                  versionName = "14.0-polished"
+                  versionCode = 15
+                  versionName = "14.1-fix"
               }
               buildTypes {
                   release { isMinifyEnabled = false }
@@ -1452,7 +1452,6 @@ jobs:
           import android.widget.TextView
           import androidx.core.app.NotificationCompat
           import androidx.core.content.ContextCompat
-          import kotlin.math.abs
           import kotlin.math.hypot
 
           class VoiceCommandService : Service(), RecognitionListener {
@@ -2071,14 +2070,14 @@ jobs:
                       setBackgroundColor(Color.parseColor("#0E0B18"))
                   }
 
-                  val title = TextView(this).apply {
-                      text = "🤖 PocketAgent 14.0 (polished)"
+                  val titleView = TextView(this).apply {
+                      text = "🤖 PocketAgent 14.1 (polished)"
                       textSize = 18f
                       setTextColor(Color.parseColor("#7BE9FF"))
                       setPadding(0, 0, 0, 8)
                   }
 
-                  val hint = TextView(this).apply {
+                  val pttHint = TextView(this).apply {
                       text = "🎙 — удерживай и говори, отпусти — выполнить. Сдвиг > 80 px в первые 0.35 с — перетаскивание."
                       textSize = 12f
                       setTextColor(Color.parseColor("#9FD4FF"))
@@ -2115,7 +2114,7 @@ jobs:
                   }
 
                   taskInput = EditText(this).apply {
-                      hint = "Задача: открой Twitch и включи трансляцию..."
+                      setHint("Задача: открой Twitch и включи трансляцию...")
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#8B9BB8"))
                   }
@@ -2161,7 +2160,7 @@ jobs:
                   }
 
                   apiKeyInput = EditText(this).apply {
-                      hint = "API Key (sk-...) — хранится как пароль"
+                      setHint("API Key (sk-...) — хранится как пароль")
                       setText(prefs.getString("api_key", ""))
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#8B9BB8"))
@@ -2169,14 +2168,14 @@ jobs:
                   }
 
                   apiUrlInput = EditText(this).apply {
-                      hint = "Base URL"
+                      setHint("Base URL")
                       setText(prefs.getString("api_url", "https://api.deepseek.com/chat/completions"))
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#8B9BB8"))
                   }
 
                   apiModelInput = EditText(this).apply {
-                      hint = "Model"
+                      setHint("Model")
                       setText(prefs.getString("api_model", "deepseek-chat"))
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#8B9BB8"))
@@ -2221,8 +2220,8 @@ jobs:
 
                   AgentLog.listener = { msg -> runOnUiThread { logView.append(msg + "\n") } }
 
-                  layout.addView(title)
-                  layout.addView(hint)
+                  layout.addView(titleView)
+                  layout.addView(pttHint)
                   layout.addView(statusView)
                   layout.addView(btnStatus)
                   layout.addView(btnOverlay)
