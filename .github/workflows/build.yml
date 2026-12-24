@@ -66,8 +66,8 @@ jobs:
                   applicationId = "com.deepseek.pocketagent"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 12
-                  versionName = "12.0-ptt"
+                  versionCode = 14
+                  versionName = "14.0-polished"
               }
               buildTypes {
                   release { isMinifyEnabled = false }
@@ -199,6 +199,7 @@ jobs:
           import android.graphics.Rect
           import android.os.Build
           import android.os.Bundle
+          import android.util.DisplayMetrics
           import android.view.accessibility.AccessibilityEvent
           import android.view.accessibility.AccessibilityNodeInfo
           import android.view.accessibility.AccessibilityWindowInfo
@@ -228,7 +229,17 @@ jobs:
                   val counter = intArrayOf(0)
                   val seen = HashSet<String>()
                   collectStructured(root, sb, seen, counter, 0)
+                  if (hasScrollableNode(root)) sb.append("[ЭКРАН СКРОЛЛИТСЯ]\n")
                   return sb.toString().take(3500)
+              }
+
+              private fun hasScrollableNode(node: AccessibilityNodeInfo?): Boolean {
+                  if (node == null) return false
+                  if (node.isVisibleToUser && node.isScrollable) return true
+                  for (i in 0 until node.childCount) {
+                      if (hasScrollableNode(node.getChild(i))) return true
+                  }
+                  return false
               }
 
               private fun collectText(node: AccessibilityNodeInfo?, sb: StringBuilder, counter: IntArray, depth: Int) {
@@ -292,10 +303,10 @@ jobs:
 
               fun dismissKeyboard() {
                   val wins = windows ?: return
-                  val hasIme = wins.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                  if (hasIme) {
+                  val hasActiveIme = wins.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.isActive }
+                  if (hasActiveIme) {
                       performGlobalAction(GLOBAL_ACTION_BACK)
-                      Thread.sleep(300)
+                      Thread.sleep(350)
                   }
               }
 
@@ -339,6 +350,71 @@ jobs:
                   return clickNode(node)
               }
 
+              fun tapFirstStream(): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  val dm = resources.displayMetrics
+                  val candidates = ArrayList<Pair<AccessibilityNodeInfo, Double>>()
+                  val counter = intArrayOf(0)
+                  collectStreamCandidates(root, candidates, dm, counter, 0)
+                  if (candidates.isEmpty()) return false
+                  val best = candidates.maxByOrNull { it.second }?.first ?: return false
+                  return clickNode(best)
+              }
+
+              private fun collectStreamCandidates(node: AccessibilityNodeInfo?, list: MutableList<Pair<AccessibilityNodeInfo, Double>>, dm: DisplayMetrics, counter: IntArray, depth: Int) {
+                  if (node == null || counter[0] > 220 || depth > 14) return
+                  counter[0]++
+                  if (node.isVisibleToUser) {
+                      val r = Rect()
+                      node.getBoundsInScreen(r)
+                      val bigEnough = r.width() > dm.widthPixels * 0.40 && r.height() > dm.heightPixels * 0.12
+                      val interactive = node.isClickable || node.isFocusable || hasClickableParent(node)
+                      if (bigEnough && interactive) {
+                          var score = r.width().toDouble() * r.height() / 1000.0
+                          val label = ((node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")).lowercase()
+                          for (kw in listOf("live", "смотреть", "зрител", "эфир", "трансляц", "stream", "сейчас", "играет")) {
+                              if (label.contains(kw)) { score *= 2.5; break }
+                          }
+                          val relativeY = r.centerY().toDouble() / dm.heightPixels
+                          if (relativeY in 0.15..0.55) score *= 1.8
+                          if (r.bottom > dm.heightPixels * 0.88) score *= 0.3
+                          if (r.top < dm.heightPixels * 0.10) score *= 0.3
+                          list.add(node to score)
+                      }
+                  }
+                  for (i in 0 until node.childCount) collectStreamCandidates(node.getChild(i), list, dm, counter, depth + 1)
+              }
+
+              fun tapPlayCenter(): Boolean {
+                  val dm = resources.displayMetrics
+                  val root = rootInActiveWindow
+                  if (root != null) {
+                      val videoRects = ArrayList<Rect>()
+                      val counter = intArrayOf(0)
+                      collectVideoRects(root, videoRects, counter, 0)
+                      val best = videoRects.maxByOrNull { it.width().toLong() * it.height().toLong() }
+                      if (best != null && best.width() > dm.widthPixels * 0.3 && best.height() > dm.heightPixels * 0.1) {
+                          return tap(best.centerX(), best.centerY())
+                      }
+                  }
+                  return tap(dm.widthPixels / 2, dm.heightPixels * 3 / 8)
+              }
+
+              private fun collectVideoRects(node: AccessibilityNodeInfo?, list: MutableList<Rect>, counter: IntArray, depth: Int) {
+                  if (node == null || counter[0] > 220 || depth > 14) return
+                  counter[0]++
+                  if (node.isVisibleToUser) {
+                      val r = Rect()
+                      node.getBoundsInScreen(r)
+                      val dm = resources.displayMetrics
+                      if (r.width() > dm.widthPixels * 0.4 && r.height() > dm.heightPixels * 0.15 && r.height() < dm.heightPixels * 0.7) {
+                          val ratio = r.width().toFloat() / r.height().toFloat()
+                          if (ratio > 1.2f && ratio < 2.5f) list.add(Rect(r))
+                      }
+                  }
+                  for (i in 0 until node.childCount) collectVideoRects(node.getChild(i), list, counter, depth + 1)
+              }
+
               fun clickVideoOnScreen(): Boolean {
                   val root = rootInActiveWindow ?: return false
                   val dm = resources.displayMetrics
@@ -358,9 +434,7 @@ jobs:
 
                   val r = Rect()
                   best.getBoundsInScreen(r)
-                  if (r.width().toLong() * r.height().toLong() < minArea) {
-                      return clickNode(best)
-                  }
+                  if (r.width().toLong() * r.height().toLong() < minArea) return clickNode(best)
                   if (best.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
                   return tap(r.centerX(), r.centerY())
               }
@@ -379,9 +453,7 @@ jobs:
                       val keyword = label.contains("видео") || label.contains("video") ||
                           label.contains("ролик") || label.contains("смотреть") ||
                           label.contains("play") || label.contains("плей")
-                      if (onScreen && keyword && (node.isClickable || node.isFocusable || hasClickableParent(node))) {
-                          list.add(node)
-                      }
+                      if (onScreen && keyword && (node.isClickable || node.isFocusable || hasClickableParent(node))) list.add(node)
                   }
                   for (i in 0 until node.childCount) collectVideoCandidates(node.getChild(i), list, counter, depth + 1)
               }
@@ -412,37 +484,43 @@ jobs:
               }
 
               fun typeText(text: String): Boolean {
-                  var root = rootInActiveWindow ?: return false
-                  var editable = findBottomEditable(root)
-                  if (editable == null) {
-                      AgentLog.log("Поле ввода не найдено")
-                      return false
+                  for (attempt in 1..3) {
+                      var root = rootInActiveWindow
+                      if (root == null) { Thread.sleep(400); continue }
+                      var editable = findBottomEditable(root)
+                      if (editable == null) {
+                          AgentLog.log("Поле ввода не найдено (попытка $attempt)")
+                          Thread.sleep(400)
+                          continue
+                      }
+                      if (!clickNode(editable)) editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                      Thread.sleep(500)
+                      root = rootInActiveWindow ?: root
+                      editable = findBottomEditable(root) ?: editable
+
+                      val clearArgs = Bundle()
+                      clearArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                      editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
+                      Thread.sleep(100)
+
+                      val args = Bundle()
+                      args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                      var ok = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                      Thread.sleep(300)
+
+                      if (!ok) {
+                          try {
+                              val cm = getSystemService(ClipboardManager::class.java)
+                              cm.setPrimaryClip(ClipData.newPlainText("agent", text))
+                              editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                              ok = editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                              Thread.sleep(300)
+                          } catch (_: Exception) {}
+                      }
+                      if (ok) return true
+                      Thread.sleep(400)
                   }
-                  if (!clickNode(editable)) editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                  Thread.sleep(500)
-                  root = rootInActiveWindow ?: root
-                  editable = findBottomEditable(root) ?: editable
-
-                  val clearArgs = Bundle()
-                  clearArgs.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
-                  editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
-                  Thread.sleep(100)
-
-                  val args = Bundle()
-                  args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                  var ok = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                  Thread.sleep(350)
-
-                  if (!ok) {
-                      try {
-                          val cm = getSystemService(ClipboardManager::class.java)
-                          cm.setPrimaryClip(ClipData.newPlainText("agent", text))
-                          editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                          ok = editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                          Thread.sleep(350)
-                      } catch (_: Exception) {}
-                  }
-                  return ok
+                  return false
               }
 
               fun sendText(): Boolean {
@@ -570,6 +648,8 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.net.Uri
+          import android.os.SystemClock
+          import android.provider.Settings
           import org.json.JSONArray
           import org.json.JSONObject
           import java.net.HttpURLConnection
@@ -579,10 +659,13 @@ jobs:
           object AgentEngine {
               @Volatile private var running = false
               @Volatile private var stopRequested = false
+              @Volatile private var runningStartTime = 0L
+              private const val MAX_TASK_MS = 120_000L
               private val allowedActions = setOf(
                   "tap", "click_text", "type_text", "send", "swipe", "scroll",
                   "back", "home", "recents", "open_app", "open_url",
-                  "wait", "read_screen", "done", "fail"
+                  "wait", "read_screen", "done", "fail",
+                  "tap_stream", "play_video", "close_app", "wait_for_text", "wait_for_change"
               )
 
               fun stop() {
@@ -590,12 +673,30 @@ jobs:
                   AgentLog.log("Запрошена остановка агента")
               }
 
-              fun isRunning(): Boolean = running
+              fun isRunning(): Boolean {
+                  if (running && SystemClock.elapsedRealtime() - runningStartTime > MAX_TASK_MS) {
+                      running = false
+                      stopRequested = false
+                      return false
+                  }
+                  return running
+              }
 
               fun runTask(context: Context, task: String, log: (String) -> Unit, onFinished: () -> Unit = {}) {
                   if (task.isBlank()) { log("Пустая задача"); onFinished(); return }
-                  if (running) { log("Агент уже выполняет задачу"); onFinished(); return }
+                  if (running) {
+                      if (SystemClock.elapsedRealtime() - runningStartTime > MAX_TASK_MS) {
+                          log("Агент завис >2 мин — принудительный сброс")
+                          running = false
+                          stopRequested = false
+                      } else {
+                          log("Агент уже выполняет задачу")
+                          onFinished()
+                          return
+                      }
+                  }
                   running = true
+                  runningStartTime = SystemClock.elapsedRealtime()
                   stopRequested = false
 
                   Thread {
@@ -608,9 +709,7 @@ jobs:
                           val model = (prefs.getString("api_model", "deepseek-chat") ?: "deepseek-chat").trim()
 
                           val apiMode = useApi && apiKey.isNotEmpty()
-                          if (useApi && apiKey.isEmpty()) {
-                              log("Включён API-режим, но ключ пустой — переключаюсь на UI-мост")
-                          }
+                          if (useApi && apiKey.isEmpty()) log("Включён API-режим, но ключ пустой — переключаюсь на UI-мост")
 
                           if (localFirst) {
                               val handled = tryLocal(context, task, log)
@@ -646,11 +745,7 @@ jobs:
                                       put("content", stepPrompt)
                                   })
                                   val reply = callApi(baseUrl, apiKey, model, msgs, log)
-                                  if (reply.isBlank()) {
-                                      log("Пустой ответ API")
-                                      aborted = true
-                                      break
-                                  }
+                                  if (reply.isBlank()) { log("Пустой ответ API"); aborted = true; break }
                                   apiMessages.put(JSONObject().apply { put("role", "user"); put("content", stepPrompt) })
                                   apiMessages.put(JSONObject().apply { put("role", "assistant"); put("content", reply) })
                                   reply
@@ -662,17 +757,13 @@ jobs:
 
                               val json = extractJson(rawReply)
                               if (json == null) {
-                                  log("Не удалось извлечь JSON из ответа: ${rawReply.take(200)}")
+                                  log("Не удалось извлечь JSON: ${rawReply.take(200)}")
                                   aborted = true
                                   break
                               }
 
                               val obj = try { JSONObject(json) } catch (_: Exception) { null }
-                              if (obj == null) {
-                                  log("Некорректный JSON: $json")
-                                  aborted = true
-                                  break
-                              }
+                              if (obj == null) { log("Некорректный JSON: $json"); aborted = true; break }
 
                               val action = obj.optString("action").trim().lowercase()
                               val thought = obj.optString("thought", "")
@@ -687,21 +778,13 @@ jobs:
                               val resultMsg = executeAction(context, service, obj, log)
                               history.add("Шаг $step: $action -> $resultMsg")
 
-                              if (action == "done" || action == "fail") {
-                                  finished = true
-                                  break
-                              }
-
-                              sleep(900)
+                              if (action == "done" || action == "fail") { finished = true; break }
+                              sleep(1200)
                           }
 
-                          if (finished) {
-                              log("Задача завершена агентом")
-                          } else if (aborted || stopRequested) {
-                              log("Задача остановлена/прервана")
-                          } else {
-                              log("Достигнут лимит шагов")
-                          }
+                          if (finished) log("Задача завершена агентом")
+                          else if (aborted || stopRequested) log("Задача остановлена/прервана")
+                          else log("Достигнут лимит шагов")
                       } catch (e: Exception) {
                           log("Ошибка агента: ${e.message}")
                       } finally {
@@ -730,7 +813,12 @@ jobs:
                       "- back | home | recents\n" +
                       "- open_app (package:string)\n" +
                       "- open_url (url:string)\n" +
+                      "- tap_stream — нажать на первый стрим/видео\n" +
+                      "- play_video — нажать play/pause в центре видео\n" +
+                      "- close_app (package:string) — закрыть приложение\n" +
                       "- wait (ms:int)\n" +
+                      "- wait_for_text (text:string, timeout:int)\n" +
+                      "- wait_for_change (timeout:int)\n" +
                       "- read_screen\n" +
                       "- done (message:string)\n" +
                       "- fail (message:string)\n" +
@@ -760,7 +848,7 @@ jobs:
                       val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                       val respText = stream?.bufferedReader()?.readText().orEmpty()
                       if (code !in 200..299) {
-                          log("API HTTP $code: ${respText.take(300)}")
+                          log("API HTTP $code: ${respText.take(400)}")
                           return ""
                       }
                       val json = JSONObject(respText)
@@ -779,39 +867,47 @@ jobs:
 
               private fun callViaUiBridge(context: Context, service: AgentAccessibilityService, task: String, obs: String, log: (String) -> Unit): String {
                   val deepseekPkg = findDeepSeekPackage(context)
-                  if (deepseekPkg != null) {
-                      if (!service.currentPackage().contains("deepseek")) {
+                  val curPkg = service.currentPackage()
+                  val alreadyOpen = deepseekPkg != null && curPkg == deepseekPkg
+
+                  if (!alreadyOpen) {
+                      if (deepseekPkg != null) {
                           log("UI-мост: открываю $deepseekPkg")
                           val i = context.packageManager.getLaunchIntentForPackage(deepseekPkg)
                           if (i != null) {
                               i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                               context.startActivity(i)
                               var waited = 0
-                              while (waited < 6000 && !service.currentPackage().contains("deepseek")) {
-                                  sleep(400)
-                                  waited += 400
+                              while (waited < 8000 && service.currentPackage() != deepseekPkg) {
+                                  sleep(400); waited += 400
                               }
-                              sleep(800)
+                              sleep(1000)
                           }
+                      } else {
+                          log("UI-мост: открываю chat.deepseek.com")
+                          val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.deepseek.com/"))
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          context.startActivity(i)
+                          sleep(6000)
                       }
-                  } else {
-                      log("UI-мост: открываю chat.deepseek.com")
-                      val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://chat.deepseek.com/"))
-                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      context.startActivity(i)
-                      sleep(5000)
                   }
 
                   val screenOneLine = obs.replace("\n", " ").take(500)
-                  val compactPrompt = "Ответь строго одним JSON без markdown. Задача: $task. Экран: $screenOneLine. Формат: поле action и нужные поля. Действия: tap(x,y), click_text(text), type_text(text), send, scroll(direction), back, home, open_app(package), open_url(url), wait(ms), read_screen, done(message), fail(message)."
+                  val compactPrompt = "Ответь строго одним JSON без markdown. Задача: $task. Экран: $screenOneLine. Формат: {\"action\":\"...\", ...}. Действия: tap(x,y), click_text(text), type_text(text), send, scroll(direction), back, home, open_app(package), open_url(url), tap_stream, play_video, close_app(package), wait(ms), wait_for_text(text,timeout), wait_for_change(timeout), read_screen, done(message), fail(message)."
 
-                  val typed = service.typeText(compactPrompt)
-                  if (!typed) {
-                      log("UI-мост: не удалось вставить текст")
-                      return ""
+                  var sent = false
+                  for (attempt in 1..2) {
+                      val typed = service.typeText(compactPrompt)
+                      if (!typed) {
+                          log("UI-мост: попытка $attempt — текст не вставился")
+                          sleep(1200)
+                          continue
+                      }
+                      val ok = service.sendText()
+                      log("UI-мост: попытка $attempt — отправка $ok")
+                      if (ok) { sent = true; break }
+                      sleep(800)
                   }
-                  val sent = service.sendText()
-                  log("UI-мост: отправка $sent")
                   if (!sent) return ""
 
                   var last = ""
@@ -850,9 +946,7 @@ jobs:
                               val text = obj.optString("text")
                               if (service.typeText(text)) "введён текст" else "поле ввода не найдено"
                           }
-                          "send" -> {
-                              if (service.sendText()) "отправлено" else "кнопка отправки не найдена"
-                          }
+                          "send" -> if (service.sendText()) "отправлено" else "кнопка отправки не найдена"
                           "swipe" -> {
                               val ok = service.swipe(
                                   obj.optInt("x1", 500),
@@ -872,30 +966,100 @@ jobs:
                           "recents" -> if (service.globalRecents()) "недавние" else "ошибка недавние"
                           "open_app" -> {
                               val pkg = obj.optString("package")
-                              if (openAppSmart(context, pkg, log)) "открыто $pkg" else "приложение не найдено $pkg"
+                              if (openAppSmart(context, pkg, log)) {
+                                  sleep(1800)
+                                  "открыто $pkg"
+                              } else "приложение не найдено $pkg"
                           }
                           "open_url" -> {
                               val url = obj.optString("url")
-                              if (url.isNotBlank() && openUrl(context, url, null, log)) "открыт URL $url" else "ошибка URL"
+                              if (url.isNotBlank() && openUrl(context, url, null, log)) {
+                                  sleep(1800)
+                                  "открыт URL $url"
+                              } else "ошибка URL"
+                          }
+                          "tap_stream" -> {
+                              val ok = service.tapFirstStream()
+                              if (ok) { sleep(2200); "тапнут первый стрим" } else "стрим не найден"
+                          }
+                          "play_video" -> {
+                              val ok = service.tapPlayCenter()
+                              if (ok) { sleep(800); "тап в центр видео" } else "не удалось тапнуть"
+                          }
+                          "close_app" -> {
+                              val pkg = obj.optString("package")
+                              val targetPkg = if (pkg.isNotBlank()) pkg else service.currentPackage()
+                              if (closeAppByPackage(context, service, targetPkg, log)) "приложение закрыто"
+                              else "не удалось закрыть $targetPkg"
                           }
                           "wait" -> {
                               val ms = obj.optInt("ms", 1000).coerceIn(100, 10000)
                               sleep(ms.toLong())
                               "ожидание $ms мс"
                           }
+                          "wait_for_text" -> {
+                              val text = obj.optString("text")
+                              val timeout = obj.optInt("timeout", 8000).coerceIn(500, 30000)
+                              val start = SystemClock.elapsedRealtime()
+                              var found = false
+                              while (SystemClock.elapsedRealtime() - start < timeout) {
+                                  if (service.readScreenText().contains(text, ignoreCase = true)) { found = true; break }
+                                  sleep(400)
+                              }
+                              if (found) "текст «$text» найден" else "текст «$text» не найден"
+                          }
+                          "wait_for_change" -> {
+                              val before = service.readScreenText()
+                              val timeout = obj.optInt("timeout", 5000).coerceIn(500, 20000)
+                              val start = SystemClock.elapsedRealtime()
+                              var changed = false
+                              while (SystemClock.elapsedRealtime() - start < timeout) {
+                                  sleep(400)
+                                  if (service.readScreenText() != before) { changed = true; break }
+                              }
+                              if (changed) "экран изменился" else "экран не изменился"
+                          }
                           "read_screen" -> "экран прочитан"
-                          "done" -> {
-                              log("Готово: ${obj.optString("message")}")
-                              "done"
-                          }
-                          "fail" -> {
-                              log("Провал: ${obj.optString("message")}")
-                              "fail"
-                          }
+                          "done" -> { log("Готово: ${obj.optString("message")}"); "done" }
+                          "fail" -> { log("Провал: ${obj.optString("message")}"); "fail" }
                           else -> "неизвестное действие"
                       }
                   } catch (e: Exception) {
                       "ошибка действия: ${e.message}"
+                  }
+              }
+
+              private fun closeAppByPackage(context: Context, service: AgentAccessibilityService, pkg: String, log: (String) -> Unit): Boolean {
+                  val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).apply {
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  }
+                  return try {
+                      context.startActivity(i)
+                      sleep(1800)
+                      val stopLabels = listOf(
+                          "Остановить", "Остановить принудительно",
+                          "Force stop", "Force Stop",
+                          "Завершить", "Закрыть", "Stop", "Принудительная остановка"
+                      )
+                      var clicked = false
+                      for (lbl in stopLabels) {
+                          if (service.clickByText(lbl)) { clicked = true; break }
+                      }
+                      if (clicked) {
+                          sleep(700)
+                          for (confirm in listOf("ОК", "OK", "Да", "Подтвердить", "Остановить")) {
+                              if (service.clickByText(confirm)) break
+                          }
+                          sleep(500)
+                          service.globalHome()
+                          true
+                      } else {
+                          log("Кнопка «Остановить» не найдена")
+                          false
+                      }
+                  } catch (e: Exception) {
+                      log("Ошибка закрытия: ${e.message}")
+                      false
                   }
               }
 
@@ -932,18 +1096,29 @@ jobs:
                       }
                   }
 
+                  val closeMatch = Regex("(?iu)^(закрой|закрыть|выключи приложение|останови приложение|выключи|останови)\\s+(.+)$").find(task.trim())
+                  if (closeMatch != null) {
+                      var target = closeMatch.groupValues[2].trim().trim('«', '»', '"')
+                      target = target.replace(Regex("(?iu)^(приложение|прогу|апп|app)\\s+"), "").trim()
+                      if (target.isNotBlank() && !target.contains("трансляц", true) && !target.contains("видео", true) &&
+                          !target.contains("стрим", true) && !target.contains("музык", true)) {
+                          if (closeAppLocal(context, target, log)) return true
+                      }
+                  }
+
                   if (service != null) {
                       val videoCmds = listOf(
                           "открой видео на экране", "включи видео на экране",
                           "нажми на видео", "открой первое видео", "включи первое видео",
-                          "открой видео", "включи видео", "запусти видео"
+                          "открой видео", "включи видео", "запусти видео",
+                          "включи трансляцию", "запусти трансляцию", "включи стрим", "запусти стрим"
                       )
-                      if (videoCmds.any { lower.contains(it) }) {
-                          val ok = service.clickVideoOnScreen()
-                          if (ok) {
-                              log("Локально: нажал на видео на экране")
-                              return true
-                          }
+                      if (videoCmds.any { lower.contains(it) } && service.tapFirstStream()) {
+                          log("Локально: тапнул первый стрим/видео")
+                          sleep(2200)
+                          service.tapPlayCenter()
+                          log("Локально: тапнул play")
+                          return true
                       }
                   }
 
@@ -999,17 +1174,28 @@ jobs:
 
                   val hasTwitch = listOf("твич", "твитч", "twitch").any { lower.contains(it) }
                   if (hasTwitch) {
-                      val openOnly = Regex("^(открой|запусти|включи|открыть|запустить|включить)\\s+(твич|твитч|twitch)\\s*[.!?]*$").matches(lower) ||
+                      val directOpen = Regex("^(открой|запусти|включи|открыть|запустить|включить)\\s+(твич|твитч|twitch)\\s*[.!?]*$").matches(lower) ||
                           lower in listOf("твич", "твитч", "twitch")
-                      if (openOnly) {
+                      if (directOpen) {
                           log("Локально: открываю Twitch")
                           return openAppOrUrl(context, "tv.twitch.android.app", "https://www.twitch.tv", log)
                       }
-                      val q = cleanQuery(task, listOf("открой", "открыть", "запусти", "запустить", "найди", "поищи", "поиск", "включи", "включить", "посмотри", "посмотреть", "смотреть", "на", "в", "твиче", "твич", "твитч", "twitch", "пожалуйста"))
+                      val q = cleanQuery(task, listOf("открой", "открыть", "запусти", "запустить", "найди", "поищи", "поиск", "включи", "включить", "посмотри", "посмотреть", "смотреть", "на", "в", "твиче", "твич", "твитч", "twitch", "трансляцию", "трансляция", "стрим", "пожалуйста"))
                       if (q.isNotBlank()) {
                           val url = "https://www.twitch.tv/search?term=" + encode(q)
                           log("Локально: поиск Twitch «$q»")
-                          return openUrl(context, url, "tv.twitch.android.app", log)
+                          openUrl(context, url, "tv.twitch.android.app", log)
+                          sleep(2500)
+                          val svc = AgentAccessibilityService.instance
+                          if (svc != null) {
+                              if (svc.tapFirstStream()) {
+                                  log("Локально: тапнул первый стрим")
+                                  sleep(2500)
+                                  svc.tapPlayCenter()
+                                  log("Локально: тапнул play")
+                              }
+                          }
+                          return true
                       }
                       log("Локально: открываю Twitch")
                       return openAppOrUrl(context, "tv.twitch.android.app", "https://www.twitch.tv", log)
@@ -1076,11 +1262,25 @@ jobs:
                   return false
               }
 
+              private fun closeAppLocal(context: Context, query: String, log: (String) -> Unit): Boolean {
+                  val norm = normalize(query)
+                  val pkg = when {
+                      norm.contains("твич") || norm.contains("твитч") || norm.contains("twitch") -> "tv.twitch.android.app"
+                      norm.contains("ютуб") || norm.contains("youtube") || norm.contains("ютьюб") -> "com.google.android.youtube"
+                      norm.contains("телеграм") || norm.contains("telegram") -> "org.telegram.messenger"
+                      norm.contains("вконтакте") || norm == "вк" || norm.contains(" vk") || norm.startsWith("vk") -> "com.vkontakte.android"
+                      norm.contains("ватсап") || norm.contains("whatsapp") || norm.contains("вотсап") -> "com.whatsapp"
+                      norm.contains("инстаграм") || norm.contains("instagram") -> "com.instagram.android"
+                      norm.contains("тикток") || norm.contains("tiktok") -> "com.zhiliaoapp.musically"
+                      else -> findAppByLabel(context, norm)?.first
+                  } ?: return false
+                  val svc = AgentAccessibilityService.instance ?: return false
+                  return closeAppByPackage(context, svc, pkg, log)
+              }
+
               private fun openAppSmart(context: Context, target: String, log: (String) -> Unit): Boolean {
                   val pm = context.packageManager
-                  if (pm.getLaunchIntentForPackage(target) != null) {
-                      return openAppOrUrl(context, target, null, log)
-                  }
+                  if (pm.getLaunchIntentForPackage(target) != null) return openAppOrUrl(context, target, null, log)
                   val norm = normalize(target)
                   val map = mapOf(
                       "twitch" to "tv.twitch.android.app", "твич" to "tv.twitch.android.app", "твитч" to "tv.twitch.android.app",
@@ -1104,9 +1304,7 @@ jobs:
                       context.startActivity(launch)
                       return true
                   }
-                  if (!fallbackUrl.isNullOrBlank()) {
-                      return openUrl(context, fallbackUrl, null, log)
-                  }
+                  if (!fallbackUrl.isNullOrBlank()) return openUrl(context, fallbackUrl, null, log)
                   log("Приложение не установлено: $pkg")
                   return false
               }
@@ -1119,20 +1317,12 @@ jobs:
                           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                       }
                       if (i.resolveActivity(context.packageManager) != null) {
-                          try {
-                              context.startActivity(i)
-                              return true
-                          } catch (_: Exception) {}
+                          try { context.startActivity(i); return true } catch (_: Exception) {}
                       }
                   }
                   val i = Intent(Intent.ACTION_VIEW, uri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                  return try {
-                      context.startActivity(i)
-                      true
-                  } catch (e: Exception) {
-                      log("Не удалось открыть URL: ${e.message}")
-                      false
-                  }
+                  return try { context.startActivity(i); true }
+                  catch (e: Exception) { log("Не удалось открыть URL: ${e.message}"); false }
               }
 
               private fun findAppByLabel(context: Context, queryNorm: String): Pair<String, String>? {
@@ -1146,9 +1336,7 @@ jobs:
                       val label = try { ri.loadLabel(pm).toString() } catch (_: Exception) { "" }
                       val nLabel = normalize(label)
                       if (nLabel.isBlank()) continue
-                      if (nLabel == queryNorm || nLabel.contains(queryNorm) || queryNorm.contains(nLabel)) {
-                          return pkg to label
-                      }
+                      if (nLabel == queryNorm || nLabel.contains(queryNorm) || queryNorm.contains(nLabel)) return pkg to label
                   }
                   return null
               }
@@ -1164,23 +1352,15 @@ jobs:
               private fun normalize(s: String): String = s.lowercase().replace("ё", "е").trim()
 
               private fun encode(s: String): String {
-                  return try {
-                      URLEncoder.encode(s, "UTF-8")
-                  } catch (_: Exception) {
-                      s
-                  }
+                  return try { URLEncoder.encode(s, "UTF-8") } catch (_: Exception) { s }
               }
 
               private fun findDeepSeekPackage(context: Context): String? {
                   val pm = context.packageManager
                   val selfPkg = context.packageName
                   val candidates = listOf(
-                      "com.deepseek.chat",
-                      "com.deepseek.app",
-                      "com.deepseek.android",
-                      "ai.deepseek.chat",
-                      "com.deepseek.mobile",
-                      "com.deepseek"
+                      "com.deepseek.chat", "com.deepseek.app", "com.deepseek.android",
+                      "ai.deepseek.chat", "com.deepseek.mobile", "com.deepseek"
                   )
                   for (pkg in candidates) {
                       if (pkg == selfPkg) continue
@@ -1192,10 +1372,7 @@ jobs:
                       val pkg = ri.activityInfo.packageName
                       if (pkg == selfPkg) continue
                       val label = try { ri.loadLabel(pm).toString().lowercase() } catch (_: Exception) { "" }
-                      val pkgLower = pkg.lowercase()
-                      if (pkgLower.contains("deepseek") || label.contains("deepseek") || label.contains("дипсик")) {
-                          return pkg
-                      }
+                      if (pkg.lowercase().contains("deepseek") || label.contains("deepseek") || label.contains("дипсик")) return pkg
                   }
                   return null
               }
@@ -1205,10 +1382,7 @@ jobs:
               }
 
               private fun extractJson(raw: String): String? {
-                  val text = raw.replace(" | ", "\n")
-                      .replace('“', '"')
-                      .replace('”', '"')
-                      .replace("`", "")
+                  val text = raw.replace(" | ", "\n").replace('“', '"').replace('”', '"').replace("`", "")
                   val indices = ArrayList<Int>()
                   var pos = 0
                   while (true) {
@@ -1225,10 +1399,7 @@ jobs:
                       for (i in start until text.length) {
                           val c = text[i]
                           if (c == '{') depth++
-                          else if (c == '}') {
-                              depth--
-                              if (depth == 0) { end = i; break }
-                          }
+                          else if (c == '}') { depth--; if (depth == 0) { end = i; break } }
                       }
                       if (end > start) {
                           val candidate = text.substring(start, end + 1)
@@ -1282,6 +1453,7 @@ jobs:
           import androidx.core.app.NotificationCompat
           import androidx.core.content.ContextCompat
           import kotlin.math.abs
+          import kotlin.math.hypot
 
           class VoiceCommandService : Service(), RecognitionListener {
               companion object {
@@ -1299,13 +1471,13 @@ jobs:
               private var restartRunnable: Runnable? = null
               private var toneGen: ToneGenerator? = null
 
-              // PTT state
               private var pttMode = false
               private var pttActive = false
               private var pttReleased = false
               private var pttResultProcessed = false
               private var pttDownTime = 0L
               private var pttFinalizeRunnable: Runnable? = null
+              private var pttWatchdog: Runnable? = null
               private var partialText = ""
 
               private val wakeWords = listOf("джарвис", "жарвис", "дарвис", "jarvis", "алиса", "покет", "pocket")
@@ -1355,9 +1527,9 @@ jobs:
 
                   when (action) {
                       ACTION_LISTEN -> {
-                          AgentLog.log("Удерживай плавающую кнопку 🎙 и говори")
+                          AgentLog.log("Удерживай 🎙 и говори (отпусти — выполнить)")
                           setBubble("idle", "🎙")
-                          updateForegroundIdle("Удерживай 🎙 и говори (отпусти для выполнения)")
+                          updateForegroundIdle("Удерживай 🎙 и говори")
                       }
                       else -> {
                           if (loopEnabled) {
@@ -1366,7 +1538,7 @@ jobs:
                               startLoopListening()
                           } else {
                               stopLoop()
-                              updateForegroundIdle("Удерживай 🎙 и говори (отпусти для выполнения)")
+                              updateForegroundIdle("Удерживай 🎙 и говори")
                           }
                       }
                   }
@@ -1375,11 +1547,8 @@ jobs:
 
               private fun updateForegroundIdle(text: String) {
                   val notif = buildNotification(text)
-                  if (Build.VERSION.SDK_INT >= 34) {
-                      startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-                  } else {
-                      startForeground(NOTIF_ID, notif)
-                  }
+                  if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  else startForeground(NOTIF_ID, notif)
               }
 
               private fun updateForegroundMic(text: String) {
@@ -1387,9 +1556,7 @@ jobs:
                   if (Build.VERSION.SDK_INT >= 34) {
                       startForeground(NOTIF_ID, notif,
                           ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                  } else {
-                      startForeground(NOTIF_ID, notif)
-                  }
+                  } else startForeground(NOTIF_ID, notif)
               }
 
               private fun setBubble(mode: String, label: String = "🎙") {
@@ -1399,18 +1566,9 @@ jobs:
                       val bg = GradientDrawable().apply {
                           shape = GradientDrawable.OVAL
                           when (mode) {
-                              "listen" -> {
-                                  setColor(Color.parseColor("#DDE53935"))
-                                  setStroke(4, Color.parseColor("#FFFF8A80"))
-                              }
-                              "process" -> {
-                                  setColor(Color.parseColor("#DDFFB300"))
-                                  setStroke(4, Color.parseColor("#FFFFF59D"))
-                              }
-                              else -> {
-                                  setColor(Color.parseColor("#DD1565C0"))
-                                  setStroke(4, Color.parseColor("#FF80D8FF"))
-                              }
+                              "listen" -> { setColor(Color.parseColor("#DDE53935")); setStroke(4, Color.parseColor("#FFFF8A80")) }
+                              "process" -> { setColor(Color.parseColor("#DDFFB300")); setStroke(4, Color.parseColor("#FFFFF59D")) }
+                              else -> { setColor(Color.parseColor("#DD1565C0")); setStroke(4, Color.parseColor("#FF80D8FF")) }
                           }
                       }
                       btn.background = bg
@@ -1429,12 +1587,8 @@ jobs:
                           @Suppress("DEPRECATION")
                           getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
                       }
-                      if (Build.VERSION.SDK_INT >= 26) {
-                          vib.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
-                      } else {
-                          @Suppress("DEPRECATION")
-                          vib.vibrate(30)
-                      }
+                      if (Build.VERSION.SDK_INT >= 26) vib.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
+                      else { @Suppress("DEPRECATION") vib.vibrate(30) }
                   } catch (_: Exception) {}
               }
 
@@ -1497,11 +1651,11 @@ jobs:
                               MotionEvent.ACTION_MOVE -> {
                                   val dx = event.rawX.toInt() - touchX
                                   val dy = event.rawY.toInt() - touchY
-                                  if (abs(dx) > 18 || abs(dy) > 18) {
+                                  val dist = hypot(dx.toDouble(), dy.toDouble())
+                                  val elapsed = SystemClock.elapsedRealtime() - pttDownTime
+                                  if (!moved && dist > 80 && elapsed < 350) {
                                       moved = true
-                                      if (pttMode) {
-                                          cancelPtt()
-                                      }
+                                      if (pttMode) cancelPtt()
                                   }
                                   if (moved) {
                                       params.x = initialX + dx
@@ -1511,19 +1665,13 @@ jobs:
                                   return true
                               }
                               MotionEvent.ACTION_UP -> {
-                                  if (moved) {
-                                      return true
-                                  }
+                                  if (moved) return true
                                   val dur = SystemClock.elapsedRealtime() - pttDownTime
-                                  if (dur < 200L) {
-                                      cancelPtt()
-                                  } else {
-                                      releasePtt()
-                                  }
+                                  if (dur < 200L) cancelPtt() else releasePtt()
                                   return true
                               }
                               MotionEvent.ACTION_CANCEL -> {
-                                  if (!moved) cancelPtt()
+                                  if (!moved && pttMode) releasePtt()
                                   return true
                               }
                           }
@@ -1541,14 +1689,13 @@ jobs:
               }
 
               private fun removeOverlay() {
-                  try {
-                      floatingView?.let { windowManager?.removeView(it) }
-                  } catch (_: Exception) {}
+                  try { floatingView?.let { windowManager?.removeView(it) } } catch (_: Exception) {}
                   floatingView = null
               }
 
               private fun startPtt() {
                   stopLoop()
+                  try { if (::recognizer.isInitialized) recognizer.cancel() } catch (_: Exception) {}
                   pttMode = true
                   pttActive = true
                   pttReleased = false
@@ -1556,11 +1703,19 @@ jobs:
                   pttDownTime = SystemClock.elapsedRealtime()
                   partialText = ""
                   pttFinalizeRunnable?.let { handler.removeCallbacks(it) }
+                  pttWatchdog?.let { handler.removeCallbacks(it) }
+                  pttWatchdog = Runnable {
+                      if (pttMode && !pttActive && SystemClock.elapsedRealtime() - pttDownTime > 30000) {
+                          AgentLog.log("PTT завис — принудительный сброс")
+                          cancelPtt()
+                      }
+                  }
+                  handler.postDelayed(pttWatchdog!!, 30000L)
 
                   setBubble("listen", "●")
                   beep(true)
                   updateForegroundMic("Слушаю (удерживай)...")
-                  startListeningInternal(isPtt = true)
+                  handler.postDelayed({ if (pttActive && pttMode) startListeningInternal(true) }, 80L)
               }
 
               private fun releasePtt() {
@@ -1568,11 +1723,8 @@ jobs:
                   pttActive = false
                   pttReleased = true
                   setBubble("process", "⚙")
-                  try {
-                      if (::recognizer.isInitialized) recognizer.stopListening()
-                  } catch (_: Exception) {}
+                  try { if (::recognizer.isInitialized) recognizer.stopListening() } catch (_: Exception) {}
                   listening = false
-
                   pttFinalizeRunnable?.let { handler.removeCallbacks(it) }
                   pttFinalizeRunnable = Runnable { finalizePttFallback() }
                   handler.postDelayed(pttFinalizeRunnable!!, 550L)
@@ -1585,10 +1737,10 @@ jobs:
                   pttMode = false
                   pttActive = false
                   pttReleased = false
+                  pttWatchdog?.let { handler.removeCallbacks(it) }
                   listening = false
-                  if (text.isNotBlank()) {
-                      handleVoice(text, bypassWake = true)
-                  } else {
+                  if (text.isNotBlank()) handleVoice(text, bypassWake = true)
+                  else {
                       beep(false)
                       setBubble("idle", "🎙")
                       updateForegroundIdle("Ничего не распознано. Удерживай 🎙 и говори")
@@ -1603,20 +1755,17 @@ jobs:
                   pttResultProcessed = false
                   partialText = ""
                   pttFinalizeRunnable?.let { handler.removeCallbacks(it) }
+                  pttWatchdog?.let { handler.removeCallbacks(it) }
                   listening = false
-                  try {
-                      if (::recognizer.isInitialized) recognizer.cancel()
-                  } catch (_: Exception) {}
+                  try { if (::recognizer.isInitialized) recognizer.cancel() } catch (_: Exception) {}
                   setBubble("idle", "🎙")
-                  updateForegroundIdle("Удерживай 🎙 и говори (отпусти для выполнения)")
+                  updateForegroundIdle("Удерживай 🎙 и говори")
               }
 
               private fun stopLoop() {
                   listening = false
                   restartRunnable?.let { handler.removeCallbacks(it) }
-                  try {
-                      if (::recognizer.isInitialized) recognizer.stopListening()
-                  } catch (_: Exception) {}
+                  try { if (::recognizer.isInitialized) recognizer.stopListening() } catch (_: Exception) {}
               }
 
               private fun startLoopListening() {
@@ -1627,6 +1776,7 @@ jobs:
               private fun startListeningInternal(isPtt: Boolean) {
                   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                       AgentLog.log("Распознавание речи недоступно")
+                      if (isPtt) cancelPtt() else updateForegroundIdle("Распознавание недоступно")
                       return
                   }
                   if (!::recognizer.isInitialized) initRecognizer()
@@ -1652,11 +1802,8 @@ jobs:
                   } catch (e: Exception) {
                       AgentLog.log("Ошибка запуска распознавания: ${e.message}")
                       listening = false
-                      if (isPtt) {
-                          handler.postDelayed({ if (pttActive) startListeningInternal(true) }, 200L)
-                      } else {
-                          scheduleRestartIfNeeded(300)
-                      }
+                      if (isPtt) handler.postDelayed({ if (pttActive && pttMode) startListeningInternal(true) }, 200L)
+                      else scheduleRestartIfNeeded(300)
                   }
               }
 
@@ -1666,7 +1813,7 @@ jobs:
                   if (!loopEnabled || AgentEngine.isRunning()) {
                       stopLoop()
                       setBubble("idle", "🎙")
-                      updateForegroundIdle("Удерживай 🎙 и говори (отпусти для выполнения)")
+                      updateForegroundIdle("Удерживай 🎙 и говори")
                       return
                   }
                   requireWake = true
@@ -1687,11 +1834,8 @@ jobs:
                           bestEnd = idx + w.length
                       }
                   }
-                  return if (bestStart >= 0) {
-                      text.substring(bestEnd).trim().trimStart(',', '.', '!', '?', ':', '-', ' ')
-                  } else {
-                      text.trim()
-                  }
+                  return if (bestStart >= 0) text.substring(bestEnd).trim().trimStart(',', '.', '!', '?', ':', '-', ' ')
+                  else text.trim()
               }
 
               private fun handleVoice(rawText: String, bypassWake: Boolean) {
@@ -1712,18 +1856,14 @@ jobs:
                   }
 
                   val cmd = if (wakeDetected) stripWakeWord(text) else text
-                  if (cmd.isBlank()) {
-                      scheduleRestartIfNeeded(150)
-                      return
-                  }
+                  if (cmd.isBlank()) { scheduleRestartIfNeeded(150); return }
 
                   beep(true)
                   setBubble("process", "⚙")
                   AgentLog.log("Голосовая команда: $cmd")
                   updateForegroundIdle("Выполняю: $cmd")
                   AgentEngine.runTask(
-                      applicationContext,
-                      cmd,
+                      applicationContext, cmd,
                       { msg -> AgentLog.log(msg) },
                       {
                           handler.post {
@@ -1741,9 +1881,7 @@ jobs:
               override fun onPartialResults(partialResults: Bundle?) {
                   val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                   val text = list?.firstOrNull()?.trim().orEmpty()
-                  if (text.isNotEmpty()) {
-                      partialText = text
-                  }
+                  if (text.isNotEmpty()) partialText = text
               }
 
               override fun onResults(results: Bundle?) {
@@ -1754,13 +1892,13 @@ jobs:
                   if (pttMode || pttReleased) {
                       pttResultProcessed = true
                       pttFinalizeRunnable?.let { handler.removeCallbacks(it) }
+                      pttWatchdog?.let { handler.removeCallbacks(it) }
                       pttMode = false
                       pttActive = false
                       pttReleased = false
                       partialText = ""
-                      if (text.isNotBlank()) {
-                          handleVoice(text, bypassWake = true)
-                      } else {
+                      if (text.isNotBlank()) handleVoice(text, bypassWake = true)
+                      else {
                           beep(false)
                           setBubble("idle", "🎙")
                           updateForegroundIdle("Ничего не распознано. Удерживай 🎙")
@@ -1768,7 +1906,6 @@ jobs:
                       }
                       return
                   }
-
                   handleVoice(text, bypassWake = false)
               }
 
@@ -1777,34 +1914,26 @@ jobs:
 
                   if (pttMode || pttReleased) {
                       if (pttActive && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                          // ещё держим кнопку — перезапускаем прослушивание
-                          handler.postDelayed({
-                              if (pttActive && pttMode) {
-                                  startListeningInternal(true)
-                              }
-                          }, 150L)
+                          handler.postDelayed({ if (pttActive && pttMode) startListeningInternal(true) }, 150L)
                           return
                       }
                       if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                           try { recognizer.cancel() } catch (_: Exception) {}
                           try { recognizer.destroy() } catch (_: Exception) {}
                           initRecognizer()
-                          if (pttActive && pttMode) {
-                              handler.postDelayed({ startListeningInternal(true) }, 200L)
-                          } else {
-                              finalizePttFallback()
-                          }
+                          if (pttActive && pttMode) handler.postDelayed({ startListeningInternal(true) }, 200L)
+                          else finalizePttFallback()
                           return
                       }
                       pttFinalizeRunnable?.let { handler.removeCallbacks(it) }
+                      pttWatchdog?.let { handler.removeCallbacks(it) }
                       val text = partialText.trim()
                       partialText = ""
                       pttMode = false
                       pttActive = false
                       pttReleased = false
-                      if (text.isNotBlank()) {
-                          handleVoice(text, bypassWake = true)
-                      } else {
+                      if (text.isNotBlank()) handleVoice(text, bypassWake = true)
+                      else {
                           beep(false)
                           setBubble("idle", "🎙")
                           updateForegroundIdle("Ничего не распознано. Удерживай 🎙")
@@ -1813,7 +1942,6 @@ jobs:
                       return
                   }
 
-                  // Фоновый режим
                   if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                       AgentLog.log("Нет разрешения на микрофон")
                       setBubble("idle", "🎙")
@@ -1838,14 +1966,11 @@ jobs:
 
               private fun buildNotification(text: String): Notification {
                   val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                  val openIntent = Intent(this, MainActivity::class.java)
-                  val openPi = PendingIntent.getActivity(this, 0, openIntent, flags)
-
-                  val listenIntent = Intent(this, VoiceCommandService::class.java).setAction(ACTION_LISTEN)
-                  val listenPi = PendingIntent.getForegroundService(this, 1, listenIntent, flags)
-
-                  val stopIntent = Intent(this, VoiceCommandService::class.java).setAction(ACTION_STOP)
-                  val stopPi = PendingIntent.getService(this, 2, stopIntent, flags)
+                  val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+                  val listenPi = PendingIntent.getForegroundService(this, 1,
+                      Intent(this, VoiceCommandService::class.java).setAction(ACTION_LISTEN), flags)
+                  val stopPi = PendingIntent.getService(this, 2,
+                      Intent(this, VoiceCommandService::class.java).setAction(ACTION_STOP), flags)
 
                   return NotificationCompat.Builder(this, CHANNEL_ID)
                       .setContentTitle("PocketAgent (Push-to-Talk)")
@@ -1861,9 +1986,8 @@ jobs:
 
               private fun createChannel() {
                   if (Build.VERSION.SDK_INT >= 26) {
-                      val channel = NotificationChannel(CHANNEL_ID, "PocketAgent голос", NotificationManager.IMPORTANCE_LOW)
                       val nm = getSystemService(NotificationManager::class.java)
-                      nm.createNotificationChannel(channel)
+                      nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "PocketAgent голос", NotificationManager.IMPORTANCE_LOW))
                   }
               }
 
@@ -1896,7 +2020,6 @@ jobs:
                   val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
                   if (!prefs.getBoolean("bg", false)) return
                   if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-
                   try {
                       val i = Intent(context, VoiceCommandService::class.java).setAction(VoiceCommandService.ACTION_START)
                       if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
@@ -1949,14 +2072,14 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "🤖 PocketAgent 12.0 (Push-to-Talk)"
+                      text = "🤖 PocketAgent 14.0 (polished)"
                       textSize = 18f
                       setTextColor(Color.parseColor("#7BE9FF"))
                       setPadding(0, 0, 0, 8)
                   }
 
-                  val pttHint = TextView(this).apply {
-                      text = "Плавающая кнопка 🎙: удерживай — говори, отпусти — выполнить. Перетаскивай — перемещение."
+                  val hint = TextView(this).apply {
+                      text = "🎙 — удерживай и говори, отпусти — выполнить. Сдвиг > 80 px в первые 0.35 с — перетаскивание."
                       textSize = 12f
                       setTextColor(Color.parseColor("#9FD4FF"))
                       setPadding(0, 0, 0, 12)
@@ -1984,8 +2107,7 @@ jobs:
                       text = "Отключить оптимизацию батареи"
                       setOnClickListener {
                           try {
-                              val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-                              startActivity(i)
+                              startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
                           } catch (_: Exception) {
                               startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                           }
@@ -1993,7 +2115,7 @@ jobs:
                   }
 
                   taskInput = EditText(this).apply {
-                      hint = "Задача: открой Twitch и включи стрим..."
+                      hint = "Задача: открой Twitch и включи трансляцию..."
                       setTextColor(Color.WHITE)
                       setHintTextColor(Color.parseColor("#8B9BB8"))
                   }
@@ -2002,9 +2124,7 @@ jobs:
                       text = "▶ Запустить агента"
                       setOnClickListener {
                           val task = taskInput.text.toString().trim()
-                          if (task.isNotEmpty()) {
-                              AgentEngine.runTask(applicationContext, task, { AgentLog.log(it) })
-                          }
+                          if (task.isNotEmpty()) AgentEngine.runTask(applicationContext, task, { AgentLog.log(it) })
                       }
                   }
 
@@ -2030,18 +2150,14 @@ jobs:
                       text = "Сначала выполнять локально (без ИИ)"
                       setTextColor(Color.WHITE)
                       isChecked = prefs.getBoolean("local_first", true)
-                      setOnCheckedChangeListener { _, checked ->
-                          prefs.edit().putBoolean("local_first", checked).apply()
-                      }
+                      setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("local_first", c).apply() }
                   }
 
                   val chkApi = CheckBox(this).apply {
                       text = "Использовать API (DeepSeek/OpenAI) — многошаговый режим"
                       setTextColor(Color.WHITE)
                       isChecked = prefs.getBoolean("use_api", false)
-                      setOnCheckedChangeListener { _, checked ->
-                          prefs.edit().putBoolean("use_api", checked).apply()
-                      }
+                      setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("use_api", c).apply() }
                   }
 
                   apiKeyInput = EditText(this).apply {
@@ -2082,20 +2198,16 @@ jobs:
                       text = "Требовать «Джарвис» в фоновом режиме"
                       setTextColor(Color.WHITE)
                       isChecked = prefs.getBoolean("wake_required", true)
-                      setOnCheckedChangeListener { _, checked ->
-                          prefs.edit().putBoolean("wake_required", checked).apply()
-                      }
+                      setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("wake_required", c).apply() }
                   }
 
                   val chkLoop = CheckBox(this).apply {
                       text = "Постоянно слушать в фоне (микрофон всегда вкл)"
                       setTextColor(Color.WHITE)
                       isChecked = prefs.getBoolean("wake_loop", false)
-                      setOnCheckedChangeListener { _, checked ->
-                          prefs.edit().putBoolean("wake_loop", checked).apply()
-                          if (prefs.getBoolean("bg", false)) {
-                              startVoiceService(VoiceCommandService.ACTION_START)
-                          }
+                      setOnCheckedChangeListener { _, c ->
+                          prefs.edit().putBoolean("wake_loop", c).apply()
+                          if (prefs.getBoolean("bg", false)) startVoiceService(VoiceCommandService.ACTION_START)
                       }
                   }
 
@@ -2107,12 +2219,10 @@ jobs:
                   }
                   val scroll = ScrollView(this).apply { addView(logView) }
 
-                  AgentLog.listener = { msg ->
-                      runOnUiThread { logView.append(msg + "\n") }
-                  }
+                  AgentLog.listener = { msg -> runOnUiThread { logView.append(msg + "\n") } }
 
                   layout.addView(title)
-                  layout.addView(pttHint)
+                  layout.addView(hint)
                   layout.addView(statusView)
                   layout.addView(btnStatus)
                   layout.addView(btnOverlay)
@@ -2130,29 +2240,20 @@ jobs:
                   layout.addView(btnSaveApi)
                   layout.addView(chkWake)
                   layout.addView(chkLoop)
-                  layout.addView(scroll, LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      650
-                  ))
+                  layout.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 650))
 
-                  val outerScroll = ScrollView(this).apply { addView(layout) }
-                  setContentView(outerScroll)
+                  setContentView(ScrollView(this).apply { addView(layout) })
                   refreshStatus()
               }
 
               private fun isMicBlockedByAppOps(): Boolean {
                   return try {
                       val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-                      val mode = if (Build.VERSION.SDK_INT >= 29) {
+                      val mode = if (Build.VERSION.SDK_INT >= 29)
                           appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), packageName)
-                      } else {
-                          @Suppress("DEPRECATION")
-                          appOps.checkOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), packageName)
-                      }
+                      else { @Suppress("DEPRECATION") appOps.checkOpNoThrow(AppOpsManager.OPSTR_RECORD_AUDIO, Process.myUid(), packageName) }
                       mode != AppOpsManager.MODE_ALLOWED
-                  } catch (_: Exception) {
-                      false
-                  }
+                  } catch (_: Exception) { false }
               }
 
               private fun statusText(): String {
@@ -2162,12 +2263,10 @@ jobs:
                   val batteryIgnored = pm.isIgnoringBatteryOptimizations(packageName)
                   val micPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                   val micOk = micPerm && !isMicBlockedByAppOps()
-                  return "Доступность: ${if (acc) "ВКЛ" else "ВЫКЛ"} | Оверлей: ${if (overlay) "ВКЛ" else "ВЫКЛ"} | Микрофон: ${if (micOk) "ВКЛ" else "ВЫКЛ"} | Батарея без оптимизации: ${if (batteryIgnored) "ДА" else "НЕТ"}"
+                  return "Доступность: ${if (acc) "ВКЛ" else "ВЫКЛ"} | Оверлей: ${if (overlay) "ВКЛ" else "ВЫКЛ"} | Микрофон: ${if (micOk) "ВКЛ" else "ВЫКЛ"} | Батарея: ${if (batteryIgnored) "ДА" else "НЕТ"}"
               }
 
-              private fun refreshStatus() {
-                  statusView.text = statusText()
-              }
+              private fun refreshStatus() { statusView.text = statusText() }
 
               override fun onResume() {
                   super.onResume()
@@ -2190,18 +2289,13 @@ jobs:
 
               private fun ensurePermissionsAndStart(action: String) {
                   val need = mutableListOf<String>()
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                       need.add(Manifest.permission.RECORD_AUDIO)
-                  }
                   if (Build.VERSION.SDK_INT >= 33 &&
-                      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                       need.add(Manifest.permission.POST_NOTIFICATIONS)
-                  }
-                  if (need.isNotEmpty()) {
-                      requestPermissions(need.toTypedArray(), 100)
-                  } else {
-                      startVoiceService(action)
-                  }
+                  if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 100)
+                  else startVoiceService(action)
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -2209,7 +2303,8 @@ jobs:
                   if (requestCode == 100) {
                       val idx = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
                       val audioGranted = idx >= 0 && grantResults.getOrNull(idx) == PackageManager.PERMISSION_GRANTED
-                      if (audioGranted) startVoiceService(VoiceCommandService.ACTION_START) else AgentLog.log("Нужно разрешение на микрофон")
+                      if (audioGranted) startVoiceService(VoiceCommandService.ACTION_START)
+                      else AgentLog.log("Нужно разрешение на микрофон")
                   }
               }
 
